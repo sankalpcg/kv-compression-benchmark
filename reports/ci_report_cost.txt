@@ -1,0 +1,67 @@
+# Cost-model constants, one row per (model, context length)
+# P is the median prefill of one document, deduplicated per (condition, task, trial)
+# group. G is the median wall-clock of one answer: compress, forward the question,
+# decode. k = 10 queries over one document; ratio = T_aware / T_agnostic.
+
+model           length        P   G full    G 1/5  T_ag(10)  T_aw(10)   ratio  ceiling
+Llama-3.2-3B      4096     3.82     0.87     0.88      12.6      47.0    3.72      5.3
+Llama-3.2-3B      8192     8.57     1.18     1.48      23.4     100.5    4.30      6.8
+Llama-3.2-3B     16384    27.70     2.00     0.80      35.6     284.9    7.99     35.8
+Qwen2.5-3B        8192    10.18     1.31     2.52      35.4     127.0    3.59      5.0
+Qwen2.5-3B       16384    27.91     2.67     1.81      46.1     297.2    6.45     16.4
+Llama-3.1-8B      8192    13.98     2.41     1.80      32.0     157.8    4.93      8.8
+Llama-3.1-8B     16384    43.36     4.09     1.53      58.7     448.9    7.65     29.3
+Llama-3.1-8B     32768   157.18     7.50     2.42     181.4    1596.0    8.80     65.9
+
+## The spread in the ratio
+# At k = 10 the ratio would be 10 if the prefill were the only cost. It is not.
+lowest  Qwen2.5-3B       8192  ratio 3.59  (ceiling 5.0)
+highest Llama-3.1-8B    32768  ratio 8.80  (ceiling 65.9)
+so the figure quoted from the longest cell is the top of a range of 3.6 to 8.8, and the
+spread across cells is wider than the spread across policies within any of them.
+
+## Where compressing makes the answer slower
+# A smaller cache is supposed to decode faster. These cells disagree, which is
+# why Section 7.5 says these constants track output length more than retained entries.
+Llama-3.2-3B     4096  SnapKV at a fifth 0.88 s against uncompressed 0.87 s  (+1%)
+Llama-3.2-3B     8192  SnapKV at a fifth 1.48 s against uncompressed 1.18 s  (+25%)
+Qwen2.5-3B       8192  SnapKV at a fifth 2.52 s against uncompressed 1.31 s  (+92%)
+
+## How the ratio grows with k, and what it saturates at
+# ratio(k) = k(P+G)/(P+kG). Equal at k=1, and never reaching k: the ceiling is
+# 1 + P/G, so a cell with a slow decode caps out almost at once.
+model           length    k=1    k=2    k=5   k=10   k=50   ceiling
+Llama-3.2-3B      4096   1.00   1.68   2.86   3.72   4.91       5.3
+Llama-3.2-3B      8192   1.00   1.74   3.15   4.30   6.09       6.8
+Llama-3.2-3B     16384   1.00   1.95   4.50   7.99  21.12      35.8
+Qwen2.5-3B        8192   1.00   1.67   2.79   3.59   4.66       5.0
+Qwen2.5-3B       16384   1.00   1.88   4.02   6.45  12.52      16.4
+Llama-3.1-8B      8192   1.00   1.80   3.43   4.93   7.59       8.8
+Llama-3.1-8B     16384   1.00   1.93   4.40   7.65  18.73      29.3
+Llama-3.1-8B     32768   1.00   1.97   4.71   8.80  28.69      65.9
+
+## Within a cell, across policies, against across cells
+# The ratio is recomputed with each policy's own decode median at the same budget.
+# If the within-cell spread were the larger, the cell would matter less than the
+# policy; it is not.
+model           length     min     max  spread  narrowest / widest policy
+Llama-3.2-3B      4096    2.76    4.08    1.32  streamingllm / tova
+Llama-3.2-3B      8192    3.88    6.00    2.13  buzz / h2o
+Llama-3.2-3B     16384    5.59    8.12    2.53  kivi / pyramidkv
+Qwen2.5-3B        8192    3.59    5.52    1.93  snapkv / keydiff
+Qwen2.5-3B       16384    5.33    7.29    1.96  kivi / keydiff
+Llama-3.1-8B      8192    3.93    6.06    2.13  streamingllm / h2o
+Llama-3.1-8B     16384    5.52    7.91    2.38  kivi / valueaware
+Llama-3.1-8B     32768    7.01    9.02    2.00  kivi / valueaware
+widest within-cell spread 2.53 against an across-cell spread of 5.21
+so the cell a reader is in matters more than which policy they run.
+
+## Provenance
+Llama-3.2-3B     4096  ruler-llama-3b-4k-qhidden-b20-n50   650 groups, 13 tasks
+Llama-3.2-3B     8192  ruler-llama-3b-8k-qhidden           130 groups, 13 tasks
+Llama-3.2-3B    16384  ruler-llama-3b-16k-qhidden          130 groups, 13 tasks
+Qwen2.5-3B       8192  ruler-qwen-3b-8k-qhidden            130 groups, 13 tasks
+Qwen2.5-3B      16384  ruler-qwen-3b-16k-qhidden           130 groups, 13 tasks
+Llama-3.1-8B     8192  ruler-llama-8b-8k-qhidden-b20       130 groups, 13 tasks
+Llama-3.1-8B    16384  ruler-llama-8b-16k-qhidden-b20      130 groups, 13 tasks
+Llama-3.1-8B    32768  ruler-llama-8b-32k-qhidden          130 groups, 13 tasks

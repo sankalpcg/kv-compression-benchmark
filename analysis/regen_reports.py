@@ -22,6 +22,16 @@ CELLS = {
            "ruler-llama-8b-4k-qvisible", "ruler-llama-8b-4k-qvisible-baseline-only"],
     "8k": ["ruler-llama-8b-8k-qhidden-b20", "ruler-llama-8b-8k-qvisible"],
     "16k": ["ruler-llama-8b-16k-qhidden-b20", "ruler-llama-8b-16k-qvisible"],
+    # The 20 per cent cells above are the ones the gap matrix reads, and they
+    # carry one budget. Section 7.6.1 of the article also quotes the 50 and 10
+    # per cent budgets at these two lengths, which live in the -b10-50 sets, so
+    # these cells exist to put those contrasts in a released report as well.
+    # bootstrap_ci.py keys rows on the full cell identity, so the uncompressed
+    # rows that appear in both files collapse rather than double.
+    "8kbudget": ["ruler-llama-8b-8k-qhidden-b20", "ruler-llama-8b-8k-qhidden-b10-50",
+                 "ruler-llama-8b-8k-qvisible"],
+    "16kbudget": ["ruler-llama-8b-16k-qhidden-b20", "ruler-llama-8b-16k-qhidden-b10-50",
+                  "ruler-llama-8b-16k-qvisible"],
     "32k": ["ruler-llama-8b-32k-qhidden", "ruler-llama-8b-32k-qvisible"],
     "qwen4k": ["ruler-qwen-3b-4k-qhidden", "ruler-qwen-3b-4k-qvisible"],
     "qwen8k": ["ruler-qwen-3b-8k-qhidden", "ruler-qwen-3b-8k-qvisible"],

@@ -1,0 +1,44 @@
+# Reuse cost: answering a second question from a cache compressed for a first
+# RULER multi-key tasks (niah_multikey_1, niah_multikey_2, niah_multikey_3), 10 trials each, 20 per cent budget
+# bootstrap: 10000 replicates, seed 20261111, cluster = task, unit = trial
+
+## Macro accuracy with 95 per cent intervals
+Method                       question hidden        second question visible second question, reused
+Full cache (no compression)  100.0 (100.0--100.0)   100.0 (100.0--100.0)   100.0 (100.0--100.0)  
+StreamingLLM                  30.0 (13.3-- 46.7)     23.3 (10.0-- 36.7)     20.0 ( 6.7-- 33.3)   
+H2O                           13.3 ( 3.3-- 26.7)      6.7 ( 0.0-- 16.7)      3.3 ( 0.0-- 10.0)   
+SnapKV                        30.0 (16.7-- 43.3)     76.7 (66.7-- 86.7)     40.0 (33.3-- 50.0)   
+PyramidKV                     23.3 (10.0-- 36.7)     73.3 (66.7-- 83.3)     40.0 (33.3-- 50.0)   
+TOVA                          40.0 (33.3-- 50.0)     63.3 (56.7-- 66.7)     40.0 (33.3-- 50.0)   
+KeyDiff                       36.7 (33.3-- 43.3)     36.7 (26.7-- 46.7)     26.7 (16.7-- 33.3)   
+Value-aware                   16.7 ( 3.3-- 30.0)      6.7 ( 0.0-- 16.7)      6.7 ( 0.0-- 16.7)   
+BUZZ                           0.0 ( 0.0--  0.0)     13.3 ( 3.3-- 26.7)      6.7 ( 0.0-- 16.7)   
+KIVI (ungrouped)              96.7 (90.0--100.0)     93.3 (83.3--100.0)     96.7 (90.0--100.0)   
+
+## The cost of reuse: qreuse minus qsecondvisible
+# Same document, same target needle, same budget. Negative means reusing a cache
+# compressed for another question costs accuracy.
+Full cache (no compression)    +0.0 [  +0.0,   +0.0] p=1.0000 not separated
+StreamingLLM                   -3.3 [ -10.0,   +0.0] p=0.6960 not separated
+H2O                            -3.3 [ -10.0,   +0.0] p=0.7002 not separated
+SnapKV                        -36.7 [ -50.0,  -23.3] p=0.0001 SEPARATES
+PyramidKV                     -33.3 [ -43.3,  -20.0] p=0.0001 SEPARATES
+TOVA                          -23.3 [ -33.3,  -13.3] p=0.0001 SEPARATES
+KeyDiff                       -10.0 [ -20.0,   +0.0] p=0.0762 not separated
+Value-aware                    +0.0 [  +0.0,   +0.0] p=1.0000 not separated
+BUZZ                           -6.7 [ -20.0,   +3.3] p=0.4226 not separated
+KIVI (ungrouped)               +3.3 [  +0.0,  +10.0] p=0.7158 not separated
+
+## What visibility bought, against what reuse gives back
+# 'gain' is qsecondvisible minus qhidden and is NOT paired: the two
+# arms answer different questions of the same document, so it is a
+# difference of levels. The reuse column above is the paired one.
+StreamingLLM                 gain   -6.7   reuse   -3.3   net over query-agnostic  -10.0
+H2O                          gain   -6.7   reuse   -3.3   net over query-agnostic  -10.0
+SnapKV                       gain  +46.7   reuse  -36.7   net over query-agnostic  +10.0
+PyramidKV                    gain  +50.0   reuse  -33.3   net over query-agnostic  +16.7
+TOVA                         gain  +23.3   reuse  -23.3   net over query-agnostic   +0.0
+KeyDiff                      gain   +0.0   reuse  -10.0   net over query-agnostic  -10.0
+Value-aware                  gain  -10.0   reuse   +0.0   net over query-agnostic  -10.0
+BUZZ                         gain  +13.3   reuse   -6.7   net over query-agnostic   +6.7
+KIVI (ungrouped)             gain   -3.3   reuse   +3.3   net over query-agnostic   +0.0

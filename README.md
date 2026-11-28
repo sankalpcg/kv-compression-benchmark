@@ -6,7 +6,7 @@ decode loop. Published numbers for these methods come from different models at
 different lengths on different task mixes, which is why they cannot be read
 side by side. Everything here is run on a common footing so they can be.
 
-The repository holds the harness, the analysis scripts, and 64,195 scored
+The repository holds the harness, the analysis scripts, and 69,485 scored
 generations. The results are committed, so every table can be regenerated
 without a GPU. Some of those runs postdate the write-up and are not in any
 published table yet; `results/index.json` records what each set is.
@@ -80,7 +80,7 @@ stops before anything is downloaded or loaded. Run it first. The grid for a
 on two 16 GB cards, and the dry run is how you find out you asked for the wrong
 one before paying for it.
 
-Output appends to `results/<preset>/kv_bench_results.jsonl` as JSON lines, one
+Output appends to `results/<preset>/results.jsonl` as JSON lines, one
 object per generation. Completed runs are skipped on restart, so a killed
 session resumes where it stopped.
 
@@ -150,6 +150,17 @@ are optimisations that would be invisible if they were wrong.
 three-field mirror carries, character for character. That equivalence is what
 lets the 32,768-token configuration be read at all, since only the blob mirror
 has it.
+
+## A note on the KIVI rows
+
+`quantise_cache()` takes one minimum and maximum per key channel across the
+whole sequence, and one per value token across the whole head. KIVI quantises
+in groups of thirty-two. At eight and five bits that barely matters; at two it
+does, and `tests/test_kivi_group.py` measures roughly a sixfold difference in
+reconstruction error on a key tensor with the channel outliers KIVI targets.
+Every committed KIVI result was produced with `KIVI_GROUP=0`, the ungrouped
+setting, so the two-bit numbers describe that quantiser and not the published
+method. Set `KIVI_GROUP=32` to measure the grouped format.
 
 ## Hardware notes
 

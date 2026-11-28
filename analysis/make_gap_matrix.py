@@ -29,7 +29,7 @@ COLS = [
 ]
 
 ROWS = ["SnapKV", "PyramidKV", "TOVA", "StreamingLLM", "BUZZ",
-        "KeyDiff", "H2O", "Value-aware", "KIVI (quantisation)",
+        "KeyDiff", "H2O", "Value-aware", "KIVI (ungrouped)",
         "Full cache (control)"]
 
 LINE = re.compile(

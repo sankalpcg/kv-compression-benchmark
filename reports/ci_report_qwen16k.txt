@@ -14,7 +14,7 @@ Qwen2.5-3B-Instruct
   KeyDiff                  49.7 [ 44.3, 54.9]
   Value-aware              27.4 [ 24.0, 30.9]
   BUZZ                     20.6 [ 16.1, 25.5]
-  KIVI (quantisation)      64.7 [ 60.2, 69.1]
+  KIVI (ungrouped)         64.7 [ 60.2, 69.1]
 
 ==============================================================================
 PAIRED CONTRASTS
@@ -41,7 +41,7 @@ PAIRED CONTRASTS
   KeyDiff @ 20%                                            +3.2 [  -0.8,  +7.4] p=0.1244 not separated
   Value-aware @ 20%                                        +2.2 [  +0.0,  +4.7] p=0.0526 not separated
   BUZZ @ 20%                                               +2.2 [  -2.6,  +6.9] p=0.3624 not separated
-  KIVI (quantisation) @ 20%                                +2.1 [  -2.3,  +6.4] p=0.3552 not separated
+  KIVI (ungrouped) @ 20%                                   +2.1 [  -2.3,  +6.4] p=0.3552 not separated
   Full cache (control) @ 100%                              -0.5 <- uncompressed baseline, reordering effect only
 
 # primary model for tab:rulerci: Qwen2.5-3B-Instruct
@@ -64,7 +64,7 @@ TOVA & 50.5 (46.1--54.8) \\
 KeyDiff & 49.7 (44.3--54.9) \\
 Value-aware & 27.4 (24.0--30.9) \\
 BUZZ & 20.6 (16.1--25.5) \\
-KIVI (quantisation) & 64.7 (60.2--69.1) \\
+KIVI (ungrouped) & 64.7 (60.2--69.1) \\
 \botrule
 \end{tabular}
 \end{table}

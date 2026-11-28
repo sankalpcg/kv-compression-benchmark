@@ -45,7 +45,7 @@ NICE = {
     "keydiff":      "KeyDiff",
     "valueaware":   "Value-aware",
     "buzz":         "BUZZ",
-    "kivi":         "KIVI (quantisation)",
+    "kivi":         "KIVI (ungrouped)",
 }
 CITE = {
     "full":         "",

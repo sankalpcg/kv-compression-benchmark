@@ -16,5 +16,6 @@ results/*/kernel.log
 *.out
 *.err
 
-# Stray tool logs that land in the repo root.
-logs/
+# Stray tool logs that land in the repo root. logs/provenance.tsv is tracked.
+logs/*.log
+logs/.*

@@ -2,3 +2,7 @@ torch>=2.1
 transformers>=4.44
 datasets>=2.18
 numpy>=1.24
+
+# Only for PROMPT_COMPRESS=llmlingua2|longllmlingua. The cache-level runs,
+# which is everything in results/ except the prompt-level sets, do not need it.
+llmlingua>=0.2

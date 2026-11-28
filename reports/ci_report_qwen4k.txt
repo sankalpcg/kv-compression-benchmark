@@ -14,7 +14,7 @@ Qwen2.5-3B-Instruct
   KeyDiff                  74.3 [ 70.3, 78.2]   58.4 [ 54.0, 62.9]   44.2 [ 39.2, 49.1]
   Value-aware              47.2 [ 42.3, 52.3]   29.2 [ 25.0, 33.6]   19.3 [ 15.1, 23.7]
   BUZZ                     28.1 [ 23.1, 33.3]   17.8 [ 13.4, 22.5]   12.3 [  8.6, 16.1]
-  KIVI (quantisation)      88.4 [ 84.4, 92.2]   81.7 [ 77.4, 86.2]   16.9 [ 12.3, 21.7]
+  KIVI (ungrouped)         88.4 [ 84.4, 92.2]   81.7 [ 77.4, 86.2]   16.9 [ 12.3, 21.7]
 
 ==============================================================================
 PAIRED CONTRASTS
@@ -65,9 +65,9 @@ PAIRED CONTRASTS
   BUZZ @ 50%                                              +11.2 [  +4.8, +17.7] p=0.0002 SEPARATES
   BUZZ @ 20%                                               +2.1 [  -1.7,  +6.0] p=0.3038 not separated
   BUZZ @ 10%                                               +4.3 [  +1.0,  +7.7] p=0.0132 SEPARATES
-  KIVI (quantisation) @ 50%                                -0.0 [  -2.3,  +2.3] p=0.9916 not separated
-  KIVI (quantisation) @ 20%                                -1.0 [  -3.9,  +1.6] p=0.4826 not separated
-  KIVI (quantisation) @ 10%                                +2.6 [  -0.8,  +6.2] p=0.1408 not separated
+  KIVI (ungrouped) @ 50%                                   -0.0 [  -2.3,  +2.3] p=0.9916 not separated
+  KIVI (ungrouped) @ 20%                                   -1.0 [  -3.9,  +1.6] p=0.4826 not separated
+  KIVI (ungrouped) @ 10%                                   +2.6 [  -0.8,  +6.2] p=0.1408 not separated
   Full cache (control) @ 100%                              -1.0 <- uncompressed baseline, reordering effect only
 
 # primary model for tab:rulerci: Qwen2.5-3B-Instruct
@@ -90,7 +90,7 @@ TOVA & 65.6 (61.5--69.9) & 42.8 (37.4--48.2) & 12.8 (8.7--17.4) \\
 KeyDiff & 74.3 (70.3--78.2) & 58.4 (54.0--62.9) & 44.2 (39.2--49.1) \\
 Value-aware & 47.2 (42.3--52.3) & 29.2 (25.0--33.6) & 19.3 (15.1--23.7) \\
 BUZZ & 28.1 (23.1--33.3) & 17.8 (13.4--22.5) & 12.3 (8.6--16.1) \\
-KIVI (quantisation) & 88.4 (84.4--92.2) & 81.7 (77.4--86.2) & 16.9 (12.3--21.7) \\
+KIVI (ungrouped) & 88.4 (84.4--92.2) & 81.7 (77.4--86.2) & 16.9 (12.3--21.7) \\
 \botrule
 \end{tabular}
 \end{table}

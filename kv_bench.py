@@ -27,7 +27,7 @@ a killed session resumes where it stopped.
     MODEL=Qwen/Qwen2.5-0.5B-Instruct DEVICE=cpu CTX=1024 python kv_bench.py
 """
 
-import os, sys, json, math, time, random, itertools, gc
+import os, sys, json, math, re, time, random, itertools, gc
 
 import torch
 import torch.nn.functional as F
@@ -78,6 +78,11 @@ CONDITIONS = os.environ.get("CONDITIONS", "qlast").split(",")
 # that a quantised row and an eviction row at the same `ratio` cost the same.
 QUANT_MIN_BITS = int(os.environ.get("QUANT_MIN_BITS", 2))
 QUANT_MAX_BITS = int(os.environ.get("QUANT_MAX_BITS", 8))
+# KIVI quantises in groups rather than over a whole axis, which is what keeps
+# the low bit widths usable: one scale spanning the entire sequence has to
+# cover every outlier in it. 0 means one group per axis, which is what this
+# harness did before the size was exposed and what the first release measured.
+KIVI_GROUP = int(os.environ.get("KIVI_GROUP", 0))
 
 # Length of the contiguous run BUZZ keeps around each interval's local maximum.
 # Must exceed a fact's token length or multi-token spans are fragmented.
@@ -139,8 +144,49 @@ if not 0 <= SHARD < NSHARDS:
 #             the scored prefix fixed and changes only whether the text the
 #             observation window reads is the question being asked, which is
 #             what separates a positional effect from a semantic one.
+# Prompt-level compression, which shortens the text before the model sees it
+# rather than shrinking the cache after. The two methods here are used as their
+# papers define them, and that is what makes the pair a query-visibility
+# contrast at the prompt level: LLMLingua-2 takes no query argument at all,
+# while LongLLMLingua ranks by relevance to the question. The compressor is a
+# separate model, so it runs in its own pass and is freed before the target
+# model loads; they never share the accelerator.
+#   none           untouched context, which is every other run in this file
+#   llmlingua2     query-agnostic, microsoft/llmlingua-2-xlm-roberta-large-meetingbank
+#   longllmlingua  query-aware, ranked against the question
+PROMPT_COMPRESS = os.environ.get("PROMPT_COMPRESS", "none")
+if PROMPT_COMPRESS not in ("none", "llmlingua2", "longllmlingua"):
+    raise SystemExit("PROMPT_COMPRESS must be none, llmlingua2 or longllmlingua, "
+                     "not %r" % PROMPT_COMPRESS)
+# Fraction of the context KEPT, so it reads the same way as RATIOS does for the
+# cache-level policies and the two are comparable at a glance.
+PROMPT_RATE = float(os.environ.get("PROMPT_RATE", 0.2))
+LLMLINGUA2_MODEL = os.environ.get("LLMLINGUA2_MODEL",
+                                  "microsoft/llmlingua-2-xlm-roberta-large-meetingbank")
+# LongLLMLingua needs a causal LM to score with. Its paper uses Llama-2-7B; a
+# 7B compressor plus an 8B target will not co-reside on these cards, which is
+# the other reason compression runs in its own pass.
+LONGLINGUA_MODEL = os.environ.get("LONGLINGUA_MODEL", "NousResearch/Llama-2-7b-hf")
+# LongLLMLingua ranks and selects whole passages before compressing within
+# them. Its own NaturalQuestions evaluation feeds it twenty retrieved
+# documents; a RULER haystack arrives as one blob. See _as_passages.
+LONGLINGUA_CHUNKS = int(os.environ.get("LONGLINGUA_CHUNKS", 20))
+
+# Reference-implementation arm. With KVPRESS=1 the selection is made by
+# NVIDIA's kvpress rather than by select_indices(), and everything else -- the
+# prompt split, the decode loop, the scorer, the result schema -- is unchanged,
+# so a difference between the two arms is a difference between implementations
+# of the same policy and not between two experiments. kvpress compresses during
+# the prefill through its own attention hooks, so this arm cannot share one
+# prefill across cells the way PREFILL_REUSE does.
+KVPRESS      = int(os.environ.get("KVPRESS", 0))
+# kvpress reads flash or memory-efficient attention, so the eager attention the
+# score-reading hooks need is both unnecessary here and ruinous at 4k, where one
+# eager attention matrix is about a gigabyte per layer.
+ATTN_IMPL    = os.environ.get("ATTN_IMPL", "eager")
+
 RULER_CONDITIONS = os.environ.get("RULER_CONDITIONS", "qhidden").split(",")
-_RULER_COND_OK = ("qhidden", "qvisible", "qdecoy")
+_RULER_COND_OK = ("qhidden", "qvisible", "qdecoy", "qreuse", "qsecondvisible")
 for _c in RULER_CONDITIONS:
     if _c not in _RULER_COND_OK:
         raise SystemExit("RULER_CONDITIONS: %r is not one of %s"
@@ -787,7 +833,27 @@ def ruler_prompt(tokenizer, sample, condition):
         mid, post = rest.split(_SENT_Q, 1)
     except Exception:
         pre, mid, post = "", "\n\n", "\n"
-    post = post + sample["answer_prefix"]
+    tail = post
+    if condition in ("qreuse", "qsecondvisible"):
+        q2 = sample.get("second_question")
+        if not q2:
+            raise RuntimeError(
+                "%s needs sample['second_question']; attach_second_question() "
+                "did not run, or task %r leaves no needle unasked"
+                % (condition, sample["task"]))
+        post2 = tail + sample["second_prefix"]
+        if condition == "qsecondvisible":
+            # The question that will actually be asked is inside the compressed
+            # region. This is the matched comparator for qreuse: same document,
+            # same target needle, same budget, question known at compression.
+            return (pre + sample["context"] + mid + q2, post2)
+        # qreuse: the cache is compressed knowing the FIRST question and the
+        # second is forwarded onto it, which is what a serving stack does when
+        # it reuses a compressed context for a later question. The difference
+        # from qsecondvisible is the cost of that reuse.
+        return (pre + sample["context"] + mid + sample["question"],
+                mid + q2 + post2)
+    post = tail + sample["answer_prefix"]
     if condition == "qvisible":
         return (pre + sample["context"] + mid + sample["question"], post)
     if condition == "qdecoy":
@@ -798,6 +864,130 @@ def ruler_prompt(tokenizer, sample, condition):
         return (pre + sample["context"] + mid + decoy,
                 mid + sample["question"] + post)
     return (pre + sample["context"], mid + sample["question"] + post)
+
+
+def _as_passages(text, n):
+    """Cut one context into `n` passages on sentence boundaries.
+
+    LongLLMLingua's first stage ranks whole passages against the question and
+    selects which to keep, which is the retrieved-document setting its own
+    evaluation uses. Handed a single blob it has nothing to rank: with a rate
+    given and no target_token the context budget resolves to 200 tokens, which
+    one 4,096-token haystack cannot be selected into, and the call fails. The
+    cut is therefore required to run the method on this benchmark at all.
+
+    It is also ours rather than the method's, so it is a parameter and it is
+    reported: `n` defaults to twenty, the number of retrieved documents in the
+    NaturalQuestions setting the paper evaluates. Sentences are kept whole, so
+    a needle is never split across two passages, which would hand the ranking
+    an easier or harder problem than the document poses.
+    """
+    parts = [p for p in re.split(r"(?<=[.!?])\s+", text) if p]
+    if len(parts) <= n:
+        return parts or [text]
+    per = max(1, len(parts) // n)
+    out, buf = [], []
+    for p in parts:
+        buf.append(p)
+        if len(buf) >= per and len(out) < n - 1:
+            out.append(" ".join(buf))
+            buf = []
+    if buf:
+        out.append(" ".join(buf))
+    return out
+
+@torch.no_grad()
+def compress_prompts(samples):
+    """Shorten each sample's context with a prompt-level compressor, in place.
+
+    Runs before the target model is loaded and frees the compressor before
+    returning, because LongLLMLingua's scorer is a 7B model and the target is
+    an 8B one; on two 15 GiB cards they do not co-reside. That ordering is also
+    what the methods assume in deployment, where compression happens once and
+    generation happens later.
+
+    The two methods are called as their own papers define them, which is the
+    whole point of the pair. LLMLingua-2 has no question argument to pass, so
+    it cannot condition on the query even in principle. LongLLMLingua takes the
+    question and ranks against it. Neither is reimplemented here; the published
+    compressors are loaded as released.
+
+    Each sample gains `orig_ctx_tokens` and `kept_ctx_tokens` so the realised
+    rate can be checked against the requested one afterwards, and the realised
+    rate is what the write-up quotes.
+    """
+    if PROMPT_COMPRESS == "none":
+        return samples
+    from llmlingua import PromptCompressor
+
+    if PROMPT_COMPRESS == "llmlingua2":
+        # XLM-RoBERTa-large, about 560M parameters: one card holds it easily.
+        comp = PromptCompressor(model_name=LLMLINGUA2_MODEL, use_llmlingua2=True,
+                                device_map=DEVICE)
+    else:
+        # LongLLMLingua's scorer is a 7B model, about 13.5 GiB in fp16, against
+        # a T4's 14.6 GiB. Pinning it to one card leaves nothing for the
+        # activations of a scoring pass over a 4,096-token context, which is how
+        # the first attempt raised OutOfMemoryError on all 130 samples and fell
+        # back to the uncompressed context on every one. Shard it the way
+        # build_model shards the target: "balanced" with a cap well under a
+        # card's capacity, because a cap near capacity fills card 0 first and
+        # leaves it no headroom. PromptCompressor splats model_config into
+        # from_pretrained, so max_memory reaches it.
+        cfg, dmap = {}, DEVICE
+        if DEVICE == "cuda" and torch.cuda.device_count() > 1:
+            n = torch.cuda.device_count()
+            per_card = min(torch.cuda.get_device_properties(i).total_memory
+                           for i in range(n)) / 1024 ** 3
+            cap = max(1.0, per_card * 0.60)
+            cfg["max_memory"] = {i: "%.1fGiB" % cap for i in range(n)}
+            dmap = "balanced"
+            print("  sharding the compressor over %d GPUs, %.1f GiB cap each "
+                  "(card = %.1f GiB)" % (n, cap, per_card), flush=True)
+        comp = PromptCompressor(model_name=LONGLINGUA_MODEL, device_map=dmap,
+                                model_config=cfg)
+    print("  prompt compressor: %s, keeping %.2f of the context"
+          % (PROMPT_COMPRESS, PROMPT_RATE), flush=True)
+
+    tok = comp.tokenizer
+    n_fail = 0
+    for i, smp in enumerate(samples):
+        before = len(tok(smp["context"], add_special_tokens=False)["input_ids"])
+        try:
+            if PROMPT_COMPRESS == "llmlingua2":
+                out = comp.compress_prompt([smp["context"]], rate=PROMPT_RATE,
+                                           force_tokens=["\n", ".", "?", ","])
+            else:
+                passages = _as_passages(smp["context"], LONGLINGUA_CHUNKS)
+                smp["prompt_chunks"] = len(passages)
+                out = comp.compress_prompt(
+                    passages, question=smp["question"], rate=PROMPT_RATE,
+                    condition_in_question="after_condition",
+                    rank_method="longllmlingua", concate_question=False,
+                    dynamic_context_compression_ratio=0.3)
+            smp["context"] = out["compressed_prompt"]
+        except Exception as e:
+            # A compressor failure must not pass silently as a short context:
+            # that would look like aggressive compression and score as one.
+            n_fail += 1
+            print("  WARNING: %s failed on %s #%d (%s); context left uncompressed"
+                  % (PROMPT_COMPRESS, smp["task"], smp["index"], type(e).__name__),
+                  flush=True)
+        after = len(tok(smp["context"], add_special_tokens=False)["input_ids"])
+        smp["orig_ctx_tokens"] = before
+        smp["kept_ctx_tokens"] = after
+        if (i + 1) % 20 == 0:
+            print("  compressed %d/%d" % (i + 1, len(samples)), flush=True)
+    kept = sum(s["kept_ctx_tokens"] for s in samples)
+    orig = sum(s["orig_ctx_tokens"] for s in samples)
+    print("  realised rate %.3f over %d samples (%d failures)"
+          % (kept / max(1, orig), len(samples), n_fail), flush=True)
+
+    del comp
+    gc.collect()
+    if DEVICE == "cuda":
+        torch.cuda.empty_cache()
+    return samples
 
 
 def attach_decoys(tokenizer, samples):
@@ -830,6 +1020,63 @@ def attach_decoys(tokenizer, samples):
             smp["decoy_from"] = group[j]["index"]
             smp["decoy_tokens"] = lens[j]
 
+
+# RULER's multi-key haystacks hide several key-value needles and ask about one.
+# The others are answerable from the same document, which is what makes a
+# reuse arm possible: compress the cache for the question that was asked, then
+# ask a different one of the same document.
+_NEEDLE = re.compile(r"One of the special magic (?:numbers|uuids) for (\S+?) is:\s*(\S+?)[.\s]")
+_MULTIKEY = ("niah_multikey_1", "niah_multikey_2", "niah_multikey_3")
+
+
+def attach_second_question(samples):
+    """Give each multi-key sample a second question the same document answers.
+
+    The needle template is fixed, so the key-value pairs are read off the
+    context directly. The asked key is the one whose value is the sample's own
+    answer; the second key is the unasked needle nearest to it in the document,
+    which holds depth as nearly fixed as the haystack allows so that the reuse
+    arm is not additionally penalised by its target moving elsewhere in the
+    document. The choice is deterministic and ties go to the earlier needle.
+
+    The question and answer prefix for the second key are the sample's own with
+    the key substituted, not a template rebuilt here, so the second question is
+    word for word what RULER would have asked had it picked that key.
+
+    Only `niah_multikey_*` qualifies. `niah_multivalue` repeats one key and
+    `niah_multiquery` asks about every key it hides, so neither leaves a
+    question over. Samples that do not qualify get no second question and
+    main_ruler drops them from the reuse conditions rather than scoring them
+    against the wrong answer.
+    """
+    n_ok = 0
+    for smp in samples:
+        if smp["task"] not in _MULTIKEY or not smp.get("answers"):
+            continue
+        ctx = smp["context"]
+        pairs = [(m.start(), m.group(1), m.group(2)) for m in _NEEDLE.finditer(ctx)]
+        answer = str(smp["answers"][0])
+        asked = [p for p in pairs if p[2] == answer]
+        if not asked:
+            continue
+        at, akey = asked[0][0], asked[0][1]
+        spare = [p for p in pairs if p[1] != akey and p[2] != answer]
+        if not spare:
+            continue
+        pos, key, val = min(spare, key=lambda p: (abs(p[0] - at), p[0]))
+        if akey not in smp["question"] or akey not in smp["answer_prefix"]:
+            continue
+        smp["second_question"] = smp["question"].replace(akey, key)
+        smp["second_prefix"] = smp["answer_prefix"].replace(akey, key)
+        smp["second_answers"] = [val]
+        smp["second_key"] = key
+        smp["asked_key"] = akey
+        # Where each needle sits, as a fraction of the context, so the write-up
+        # can report how far apart the two targets were.
+        smp["asked_depth"] = round(at / max(1, len(ctx)), 4)
+        smp["second_depth"] = round(pos / max(1, len(ctx)), 4)
+        n_ok += 1
+    return n_ok
 
 _CTRL = dict.fromkeys(range(0x20))
 
@@ -1105,14 +1352,36 @@ def select_indices(method, layer, n_layers, S, budget, sig, keys, vals):
 # Fake quantisation (quantise then dequantise in place) reproduces the accuracy
 # effect without a custom kernel. An entry at b bits costs b/16 of an fp16 one,
 # so a quantised row and an eviction row at the same ratio match on memory.
-def _fake_quant(x, bits, dim):
-    """Uniform min/max affine quantisation along `dim`, returned dequantised."""
+def _fake_quant(x, bits, dim, group=0):
+    """Uniform min/max affine quantisation along `dim`, returned dequantised.
+
+    `group` is KIVI's group size: the min and max are taken over runs of that
+    many elements along `dim` rather than over the whole axis. It matters most
+    at the low bit widths, where one scale spanning thousands of tokens has to
+    cover every outlier in them and the step size that follows is far coarser
+    than the data needs. group=0 keeps the whole axis in one group, which is
+    what this harness did before the group size was exposed.
+    """
     qmax = float(2 ** bits - 1)
-    mn = x.amin(dim=dim, keepdim=True)
-    mx = x.amax(dim=dim, keepdim=True)
+    n = x.shape[dim]
+    g = int(group) if group and group > 0 else n
+    if g >= n or n % g:
+        # One group, either because that is what was asked for or because the
+        # axis does not divide evenly and a ragged tail would quantise on a
+        # different footing from the rest.
+        mn = x.amin(dim=dim, keepdim=True)
+        mx = x.amax(dim=dim, keepdim=True)
+        scale = (mx - mn).clamp(min=1e-8) / qmax
+        q = torch.round((x - mn) / scale).clamp_(0, qmax)
+        return q * scale + mn
+    d = dim % x.dim()
+    shp = list(x.shape)
+    xg = x.reshape(*shp[:d], n // g, g, *shp[d + 1:])
+    mn = xg.amin(dim=d + 1, keepdim=True)
+    mx = xg.amax(dim=d + 1, keepdim=True)
     scale = (mx - mn).clamp(min=1e-8) / qmax
-    q = torch.round((x - mn) / scale).clamp_(0, qmax)
-    return q * scale + mn
+    q = torch.round((xg - mn) / scale).clamp_(0, qmax)
+    return (q * scale + mn).reshape(*shp)
 
 
 def bits_for_ratio(ratio):
@@ -1136,11 +1405,191 @@ def quantise_cache(cache, ratio):
             continue
         kq, vq = k.clone(), v.clone()
         # keys: group along the sequence for each channel  -> dim=2
-        kq[:, :, :split, :] = _fake_quant(k[:, :, :split, :].float(), bits, dim=2).to(k.dtype)
+        kq[:, :, :split, :] = _fake_quant(k[:, :, :split, :].float(), bits,
+                                          dim=2, group=KIVI_GROUP).to(k.dtype)
         # values: group along the channel for each token   -> dim=-1
-        vq[:, :, :split, :] = _fake_quant(v[:, :, :split, :].float(), bits, dim=-1).to(v.dtype)
+        vq[:, :, :split, :] = _fake_quant(v[:, :, :split, :].float(), bits,
+                                          dim=-1, group=KIVI_GROUP).to(v.dtype)
         set_layer(cache, li, kq, vq)
     return cache, bits
+
+
+# kvpress, used as a reference implementation rather than as a framework.
+#
+# Five of the nine policies compared here have an implementation released by
+# NVIDIA in kvpress, so the obvious check on this harness is to run the same
+# prompts through theirs and compare. Only the selection is theirs: the prompt
+# split, the question placement, the decode loop and the scorer stay ours, so a
+# gap between the arms is attributable to the policy code and not to prompting.
+#
+# Two conventions differ and both have bitten before:
+#   * kvpress `compression_ratio` is the fraction REMOVED. Twenty per cent kept
+#     is compression_ratio=0.8.
+#   * kvpress SnapKV takes the observation window as `window_size`; the harness
+#     calls the same quantity OBS_WINDOW, and Section 7.4's sweep is over it,
+#     so the two must be set from the same number or the arms are not matched.
+#
+# ObservedAttentionPress (the kvpress stand-in for H2O) is deliberately absent:
+# it needs output_attentions, which forces eager attention, which this arm
+# cannot afford at 4k. H2O is therefore validated only indirectly.
+# name -> (class, kwargs, inner press class or None)
+#
+# Three of these are wrappers rather than policies: ChunkKV and AdaKV take a
+# ScorerPress and change how its scores are turned into a selection, so they are
+# built around SnapKV here, which is the scorer their papers use. KVzip and
+# DuoAttention are standalone and take their own parameter names: DuoAttention
+# splits heads rather than evicting positions, so its budget knob is
+# `head_compression_ratio` and not `compression_ratio`.
+KVPRESS_SPEC = {
+    "streamingllm": ("StreamingLLMPress", {}, None),
+    "snapkv":       ("SnapKVPress", {}, None),
+    "pyramidkv":    ("PyramidKVPress", {}, None),
+    "tova":         ("TOVAPress", {}, None),
+    "keydiff":      ("KeyDiffPress", {}, None),
+    "knorm":        ("KnormPress", {}, None),
+    "expected":     ("ExpectedAttentionPress", {}, None),
+    "chunkkv":      ("ChunkKVPress", {}, "SnapKVPress"),
+}
+
+# Presses this harness cannot measure, and why. Each was tried and each kept the
+# whole cache, which would have been recorded as a policy that compresses to a
+# fifth and scores badly rather than as a policy that never ran.
+#
+# Ada-KV and DuoAttention do not shrink the cache at all. Ada-KV computes
+# head-wise scores and then returns the keys and values unchanged, storing
+# `module.masked_key_indices` for kvpress's patched attention to honour when it
+# reads. DuoAttention splits heads into retrieval and streaming kinds. Both are
+# per-head allocations, and this harness stores one length per layer and evicts
+# the same positions in every head of it, which is the same reason Section 7.5
+# gives for their having no row in the comparison. Measuring them needs a
+# different harness, not a different flag.
+#
+# KVzip compresses in a post-pass that wants the tokeniser and the context ids
+# it captured by wrapping `model.model.forward`; driving it means handing the
+# generation to kvpress's own pipeline, which formats prompts its own way. That
+# would make any difference from this review's numbers a difference of prompting
+# as much as of policy, which is the one thing this comparison exists to avoid.
+KVPRESS_CANNOT = {
+    "adakv": "allocates per head and returns the cache unshrunk, masking at "
+             "read time through kvpress's patched attention",
+    "duoattention": "splits heads into retrieval and streaming kinds, so the "
+                    "budget is per head and the cache is not shortened",
+    "kvzip": "compresses in a post-pass that needs the tokeniser and kvpress's "
+             "own pipeline, which would replace this harness's prompting",
+}
+
+# Both implementations smooth the attention scores before ranking them, and both
+# do it the same way: F.avg_pool1d over a sliding kernel, stride 1, padded. They
+# differ in ONE number. kvpress uses kernel_size=5 by default; this harness uses
+# 7 for snapkv and pyramidkv, which is the "pooled with a 7-wide kernel" recorded
+# in the article's policy-parameter table.
+#
+# Two earlier comments here were wrong and are recorded because the second was
+# written while correcting the first. The original said this harness did no
+# pooling at all; it pools. The correction then said kvpress max-pools; it does
+# not, it averages, exactly as this harness does (see kvpress/presses/
+# snapkv_press.py, which calls F.avg_pool1d).
+#
+# That matters for what KVPRESS_KERNEL=1 can show. Setting the kernel to one
+# removes kvpress's smoothing entirely, moving it from 5 to 1 and so FURTHER from
+# this harness's 7, not onto it. It is a third point on the width axis and does
+# not isolate anything. KVPRESS_KERNEL=7 makes the smoothing identical, leaving
+# nothing in this step to differ, and is the run that would settle it.
+# -1 leaves kvpress's own default alone.
+KVPRESS_KERNEL = int(os.environ.get("KVPRESS_KERNEL", -1))
+
+
+def _shim_pipes():
+    """Stand in for the `pipes` module that Python 3.13 removed.
+
+    kvpress pins fire<0.7, and fire 0.6 opens with `import pipes` for a single
+    call to pipes.quote, which is shlex.quote renamed. Kaggle runs Python 3.13,
+    where the module is gone, so `import kvpress` dies on an import three
+    libraries deep from anything this harness uses. Supplying the one function
+    fire wants is steadier than pinning around it: a newer fire satisfies the
+    import but leaves kvpress's own pin unmet, and pip is free to resolve the
+    pin again on any later push.
+    """
+    if "pipes" in sys.modules:
+        return
+    try:
+        import pipes  # noqa: F401
+    except ImportError:
+        import shlex
+        import types
+        mod = types.ModuleType("pipes")
+        mod.quote = shlex.quote
+        sys.modules["pipes"] = mod
+
+
+def make_press(method, ratio):
+    """A kvpress press for `method` keeping `ratio` of the cache, or None."""
+    if method == "full" or ratio >= 1.0:
+        return None
+    if method in KVPRESS_CANNOT:
+        raise SystemExit(
+            "'%s' has a kvpress implementation but this harness cannot measure "
+            "it: %s. Measured anyway it would report a full cache as a "
+            "one-fifth one." % (method, KVPRESS_CANNOT[method]))
+    if method not in KVPRESS_SPEC:
+        raise SystemExit(
+            "KVPRESS=1 but '%s' has no reference implementation in kvpress; "
+            "METHODS must be a subset of full,%s"
+            % (method, ",".join(sorted(KVPRESS_SPEC))))
+    _shim_pipes()
+    import inspect
+    import kvpress
+
+    cls_name, extra, inner_name = KVPRESS_SPEC[method]
+    extra = dict(extra)
+    ratio_arg = extra.pop("_ratio_arg", "compression_ratio")
+
+    def build(name, is_inner):
+        cls = getattr(kvpress, name)
+        try:
+            params = inspect.signature(cls).parameters
+        except (TypeError, ValueError):
+            params = {}
+        kw = {}
+        # The budget goes on whichever object actually holds it: for a wrapper
+        # that is the inner scorer, for everything else the press itself.
+        if ratio_arg in params:
+            kw[ratio_arg] = 1.0 - ratio
+        if "window_size" in params:
+            kw["window_size"] = OBS_WINDOW
+        if "kernel_size" in params and KVPRESS_KERNEL > 0:
+            kw["kernel_size"] = KVPRESS_KERNEL
+        kw.update({k: v for k, v in extra.items() if k in params} if not is_inner else {})
+        return cls(**kw)
+
+    if inner_name:
+        inner = build(inner_name, True)
+        cls = getattr(kvpress, cls_name)
+        return cls(press=inner)
+    return build(cls_name, False)
+
+
+def kvpress_prefill(model, ids, press):
+    """Prefill under `press` and return (cache, logits, kept, lengths).
+
+    `kept` is the MEAN entries per layer, which is what compress() returns for
+    the harness's own policies. Reading the max instead, as the first version of
+    this did, is right for every head-uniform press and wrong for the one press
+    that is not: PyramidKV gives lower layers a larger budget than upper ones, so
+    its max was recorded as 39 per cent of the context where the mean, and the
+    budget actually requested, was a fifth. Every ratio it reported was wrong by
+    that factor.
+    """
+    with torch.no_grad():
+        if press is None:
+            out = model(ids, use_cache=True)
+        else:
+            with press(model):
+                out = model(ids, use_cache=True)
+    cache = out.past_key_values
+    lens = [int(k.shape[2]) for k, _ in cache_layers(cache)]
+    kept = float(sum(lens)) / len(lens)
+    return cache, out.logits[:, -1:].clone(), kept, (min(lens), max(lens))
 
 
 QUANT_METHODS = {"kivi"}
@@ -1397,7 +1846,7 @@ def build_model():
     # An automatic device map on one card adds accelerate hooks for no benefit
     # and will offload to CPU rather than fail.
     multi = os.environ.get("MULTI_GPU", "") == "1" and n_gpu > 1
-    kw = dict(attn_implementation="eager")
+    kw = dict(attn_implementation=ATTN_IMPL)
     if multi:
         # The cap has to force an even split, not merely fit the weights. The device
         # map fills cards in order, so a cap near a card's capacity puts most of the
@@ -1454,14 +1903,31 @@ def main_ruler():
     cfg_label = (str(LOOGLE_CTX) if TASKSET == "loogle" else RULER_CONFIG)
     print("model=%s device=%s TASKSET=%s config=%s"
           % (MODEL, DEVICE, label, cfg_label), flush=True)
-    tok, model = build_model()
-
-    samples = loader(tok)
+    if PROMPT_COMPRESS == "none":
+        tok, model = build_model()
+        samples = loader(tok)
+    else:
+        # Order matters here. The compressor is a separate model, and for
+        # LongLLMLingua a 7B one, so it is loaded, used and freed before the
+        # target model exists. Loading the tokenizer on its own is cheap and is
+        # all the loader needs.
+        from transformers import AutoTokenizer
+        samples = compress_prompts(loader(AutoTokenizer.from_pretrained(MODEL)))
+        tok, model = build_model()
     if "qdecoy" in RULER_CONDITIONS:
         attach_decoys(tok, samples)
         n_dec = sum(1 for s in samples if s.get("decoy"))
         print("  decoys attached to %d of %d samples" % (n_dec, len(samples)),
               flush=True)
+    if any(c in RULER_CONDITIONS for c in ("qreuse", "qsecondvisible")):
+        n_two = attach_second_question(samples)
+        print("  second questions built for %d of %d samples (only %s qualify)"
+              % (n_two, len(samples), ", ".join(_MULTIKEY)), flush=True)
+        if not n_two:
+            raise SystemExit(
+                "no sample yields a second question, so the reuse conditions "
+                "would measure nothing: RULER_TASKS must include one of %s"
+                % ", ".join(_MULTIKEY))
     tasks = []
     for s in samples:
         if s["task"] not in tasks:
@@ -1482,7 +1948,12 @@ def main_ruler():
              if (m == "full") == (r == 1.0)]
     # Pass-through cells last, for memory rather than correctness: see note 4.
     cells.sort(key=lambda mr: (mr[0] == "full" or mr[1] >= 1.0))
-    groups = [(c, smp) for c in RULER_CONDITIONS for smp in samples]
+    # A sample with no spare needle cannot be asked a second question, so it
+    # is dropped from the reuse arms rather than scored against an answer its
+    # document does not contain.
+    groups = [(c, smp) for c in RULER_CONDITIONS for smp in samples
+              if c not in ("qreuse", "qsecondvisible")
+              or smp.get("second_question")]
     if NSHARDS > 1:
         allg = len(groups)
         groups = [g for i, g in enumerate(groups) if i % NSHARDS == SHARD]
@@ -1496,24 +1967,41 @@ def main_ruler():
     n = 0
 
     def run_cell(cond, smp, method, ratio, cache, sig, S, suffix_text,
-                 pre_secs, shared_by):
-        """Compress, answer, score, record. `cache` must hold the master view."""
+                 pre_secs, shared_by, kept=None, span=None):
+        """Compress, answer, score, record. `cache` must hold the master view.
+
+        `kept` is passed only by the kvpress arm, where the cache arrives
+        already compressed by the reference implementation and calling
+        compress() again would evict twice."""
         t0 = time.time()
-        cache, kept = compress(cache, method, S, ratio, sig)
+        if kept is None:
+            cache, kept = compress(cache, method, S, ratio, sig)
         # Question and answer prefix are forwarded onto the already compressed cache.
         # Under qhidden no policy saw the question while choosing what to keep.
         cache, first_logits, S_eff = extend_with_text(
             model, tok, cache, suffix_text, S)
         text = decode(model, tok, cache, first_logits, orig_len=S_eff,
                       max_new=smp["max_new"])
-        score = scorer(smp["task"], text, smp["answers"])
+        # The reuse arms are scored against the SECOND question's answer,
+        # because that is the question the model was asked.
+        answers = (smp["second_answers"]
+                   if cond in ("qreuse", "qsecondvisible") else smp["answers"])
+        score = scorer(smp["task"], text, answers)
         rec = dict(taskset=label, task=smp["task"], method=method,
                    ratio=ratio, depth=-1.0, trial=smp["index"],
                    condition=cond, ruler_config=cfg_label,
                    decoy_from=smp.get("decoy_from", -1),
+                   second_key=smp.get("second_key", ""),
+                   asked_depth=smp.get("asked_depth", -1.0),
+                   second_depth=smp.get("second_depth", -1.0),
+                   kept_min=(span[0] if span else -1),
+                   kept_max=(span[1] if span else -1),
+                   prompt_compress=PROMPT_COMPRESS,
+                   prompt_rate=(round(smp["kept_ctx_tokens"] / smp["orig_ctx_tokens"], 4)
+                                if smp.get("orig_ctx_tokens") else 1.0),
                    model=MODEL, ctx=S, seq_len=S, kept=round(kept, 2),
                    actual_ratio=round(kept / S, 4),
-                   answer=" | ".join(map(str, smp["answers"]))[:120],
+                   answer=" | ".join(map(str, answers))[:120],
                    output=text.strip()[:160],
                    score=round(score, 4), hit=int(score >= 0.999),
                    secs=round(time.time() - t0, 2),
@@ -1539,7 +2027,19 @@ def main_ruler():
                   return_tensors="pt").input_ids.to(DEVICE)
         S = ids.shape[1]
 
-        if PREFILL_REUSE:
+        if KVPRESS:
+            # One prefill per cell: the press compresses inside it, so there is
+            # no uncompressed master view to rebind to.
+            for method, ratio in todo:
+                n += 1
+                t_pre = time.time()
+                cache, _logits, kept, span = kvpress_prefill(
+                    model, ids, make_press(method, ratio))
+                pre_secs = time.time() - t_pre
+                run_cell(cond, smp, method, ratio, cache, None, S, suffix_text,
+                         pre_secs, 1, kept=kept, span=span)
+                del cache, _logits
+        elif PREFILL_REUSE:
             t_pre = time.time()
             cache, sig, _ = prefill_with_scores(model, ids)
             pre_secs = time.time() - t_pre

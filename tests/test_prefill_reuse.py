@@ -31,6 +31,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import io, json, os, subprocess, sys, tempfile, collections
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The released repository keeps kv_bench.py at the root and the tests in
+# tests/; the working tree keeps them side by side. This test shells out to
+# the harness by path and reads its source, so resolve both layouts rather
+# than assuming one: under tests/ the old HERE-relative path did not exist
+# and the test failed before it checked anything.
+KV_BENCH = next((p for p in (os.path.join(HERE, "kv_bench.py"),
+                             os.path.join(os.path.dirname(HERE), "kv_bench.py"))
+                 if os.path.exists(p)), os.path.join(HERE, "kv_bench.py"))
 MODEL = os.environ.get("TEST_MODEL", "hf-internal-testing/tiny-random-LlamaForCausalLM")
 # Every policy family: position-only, accumulated attention, observation
 # window, layer-varying allocation, last-query, key-geometry, value-norm,
@@ -67,7 +75,7 @@ def run(reuse, out_dir, hooks=1):
         os.remove(path)
     print("--- running with PREFILL_REUSE=%d ATTN_HOOKS=%d ---"
           % (reuse, hooks), flush=True)
-    p = subprocess.run([sys.executable, os.path.join(HERE, "kv_bench.py")],
+    p = subprocess.run([sys.executable, KV_BENCH],
                        env=env, capture_output=True, text=True)
     if p.returncode != 0:
         print(p.stdout[-4000:])
@@ -93,7 +101,7 @@ def check_decorators():
     up 17x and no value changed, so this test passed twice with the regression
     in place. Values are the wrong instrument for that fault; placement is.
     """
-    src = io.open(os.path.join(HERE, "kv_bench.py"), encoding="utf-8").read()
+    src = io.open(KV_BENCH, encoding="utf-8").read()
     lines = src.splitlines()
     stray = [(i + 1, (lines[i + 1].strip() if i + 1 < len(lines) else "<eof>")[:60])
              for i, l in enumerate(lines)

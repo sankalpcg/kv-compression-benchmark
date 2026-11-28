@@ -1,0 +1,32 @@
+# Prompt-level against cache-level at a matched budget
+# RULER, 4,096 tokens, Meta-Llama-3.1-8B-Instruct, question hidden
+# from the compressor in both arms. 13 tasks, 10 trials.
+# bootstrap: 10000 replicates, seed 20261111, cluster = task, unit = trial
+# LLMLingua-2 nominal keep-rate 0.20, realised 0.2076 (mean over 130 samples,
+# min 0.0536, max 0.2795). The cache rows retain 0.20 of prefill entries.
+
+## Macro accuracy with 95 per cent intervals
+Full cache (no compression)     95.6 (92.5--98.3)
+StreamingLLM                    37.4 (31.7--43.2)
+H2O                             37.5 (33.4--41.8)
+SnapKV                          57.4 (52.0--62.7)
+PyramidKV                       52.7 (47.5--57.9)
+TOVA                            64.1 (59.9--68.0)
+KeyDiff                         69.9 (65.9--73.9)
+Value-aware                     40.3 (35.8--45.1)
+BUZZ                            30.6 (26.2--35.3)
+KIVI (ungrouped)                93.8 (90.2--97.1)
+LLMLingua-2 (prompt-level)      29.0 (23.1--35.1)
+
+## LLMLingua-2 against each cache policy at the same budget
+# positive means the prompt-level method scores higher
+LLMLingua-2 - StreamingLLM         -8.4 [ -17.0,   +0.1] p=0.0546 not separated
+LLMLingua-2 - H2O                  -8.5 [ -15.1,   -1.7] p=0.0124 SEPARATES
+LLMLingua-2 - SnapKV              -28.4 [ -36.9,  -19.7] p=0.0001 SEPARATES
+LLMLingua-2 - PyramidKV           -23.6 [ -31.7,  -15.5] p=0.0001 SEPARATES
+LLMLingua-2 - TOVA                -35.0 [ -41.6,  -28.4] p=0.0001 SEPARATES
+LLMLingua-2 - KeyDiff             -40.8 [ -47.8,  -33.8] p=0.0001 SEPARATES
+LLMLingua-2 - Value-aware         -11.3 [ -18.1,   -4.6] p=0.0010 SEPARATES
+LLMLingua-2 - BUZZ                 -1.6 [  -8.3,   +5.1] p=0.6296 not separated
+LLMLingua-2 - KIVI (ungrouped)    -64.8 [ -71.1,  -58.3] p=0.0001 SEPARATES
+LLMLingua-2 - Full cache          -66.5 [ -72.8,  -60.2] p=0.0001 SEPARATES

@@ -1,0 +1,201 @@
+# Our selection against NVIDIA's kvpress, same prompts and same scorer
+# Llama-3.1-8B, 4,096 tokens, 13 RULER tasks, 10 trials, a fifth of the cache kept
+# 10000 replicates, seed 20261111, cluster = task, unit = trial, one draw shared by every cell
+
+==============================================================================
+1. DOES THE REFERENCE IMPLEMENTATION GIVE THE SAME SCORE?
+==============================================================================
+# kvpress minus ours, per condition. The full-cache row is the control: neither
+# implementation evicts, so a difference there would be a difference in scaffolding
+# and would invalidate every row under it.
+
+                          question hidden       question visible
+policy                ours  theirs    diff    ours  theirs    diff
+Full cache            95.6    95.6    +0.0    95.6    95.6    +0.0
+StreamingLLM          37.4    37.4    +0.0    36.3    36.3    +0.0
+SnapKV                57.4    42.3   -15.1    77.2    76.3    -0.8
+PyramidKV             52.7     7.7   -45.0    74.7    19.9   -54.8
+TOVA                  64.1    64.0    -0.1    78.8    78.6    -0.2
+KeyDiff               69.9    70.2    +0.4    73.1    76.0    +3.0
+
+# The same differences with intervals, in BOTH conditions: a policy can agree
+# where the question is visible and disagree where it is hidden, and that pattern
+# is itself evidence about where the two implementations part company.
+
+  question hidden
+  Full cache           +0.0 [  +0.0,   +0.0]  p=1.0000  agrees
+  StreamingLLM         +0.0 [  +0.0,   +0.0]  p=1.0000  agrees
+  SnapKV              -15.1 [ -20.5,  -10.0]  p=0.0001  differs
+  PyramidKV           -45.0 [ -50.0,  -39.9]  p=0.0001  differs
+  TOVA                 -0.1 [  -0.2,   +0.0]  p=0.7134  agrees
+  KeyDiff              +0.4 [  -2.4,   +3.2]  p=0.7980  agrees
+
+  question visible
+  Full cache           +0.0 [  +0.0,   +0.0]  p=1.0000  agrees
+  StreamingLLM         +0.0 [  +0.0,   +0.0]  p=1.0000  agrees
+  SnapKV               -0.8 [  -4.1,   +2.4]  p=0.6232  agrees
+  PyramidKV           -54.8 [ -58.0,  -51.1]  p=0.0001  differs
+  TOVA                 -0.2 [  -0.5,   +0.1]  p=0.2154  agrees
+  KeyDiff              +3.0 [  -0.5,   +6.5]  p=0.1000  agrees
+
+reproduced in both conditions: StreamingLLM, TOVA, KeyDiff
+diverges in both conditions:   PyramidKV
+diverges in one only:          SnapKV
+
+==============================================================================
+1b. IS THE POOLING STEP WHAT THE TWO DISAGREE ABOUT?
+==============================================================================
+# Both implementations smooth attention scores before ranking them, and both do it
+# the same way: F.avg_pool1d over a sliding kernel. They differ in ONE number --
+# kvpress uses a width of 5, this harness 7, which the article's policy-parameter
+# table records. The run below sets kvpress's kernel to ONE, removing its smoothing
+# altogether, which makes it NARROWER than this harness rather than equal to it.
+# It is a third point on the width axis and not the matched comparison; the matched
+# one is kernel_size=7, which makes the smoothing identical and has not been run.
+
+policy       condition      ours  kvpress      k=1 pooled gap    k=1 gap
+SnapKV       hidden         57.4     42.3     31.8      -15.1      -25.6
+SnapKV       visible        77.2     76.3     73.6       -0.8       -3.6
+PyramidKV    hidden         52.7      7.7      7.8      -45.0      -44.8
+PyramidKV    visible        74.7     19.9     20.2      -54.8      -54.5
+
+# Distance from this harness, pooled against unpooled:
+SnapKV       hidden     15.1 pooled ->  25.6 unpooled   FURTHER
+SnapKV       visible     0.8 pooled ->   3.6 unpooled   FURTHER
+PyramidKV    hidden     45.0 pooled ->  44.8 unpooled   unchanged
+PyramidKV    visible    54.8 pooled ->  54.5 unpooled   unchanged
+
+0 of 4 cells move closer when kvpress's pooling is removed altogether.
+Removing it takes kvpress's kernel from 5 to 1, which is FURTHER from this harness's
+7, and SnapKV moves further from this harness in step. That is what a monotone
+effect of kernel width would look like, so this run does not rule the smoothing out
+and is if anything weak evidence for it. The run that would settle it is kvpress at
+kernel_size=7: since both sides already average, matching the width makes the
+smoothing identical rather than merely closer. It has not been run.
+
+==============================================================================
+2. DOES THE QUERY-VISIBILITY GAP SURVIVE THE CHANGE OF IMPLEMENTATION?
+==============================================================================
+# visible minus hidden, within each implementation. The claim under test is the
+# sign and the ordering, not the size: two implementations of one policy may
+# disagree on a score and still agree on what visibility does to it.
+
+policy             taxonomy level                   gap, ours             gap, kvpress         gap, kvpress k=1
+StreamingLLM       query-agnostic       -1.1 [  -4.0,   +1.6]    -1.1 [  -4.0,   +1.6]           not implemented
+SnapKV             query-influenced    +19.8 [ +14.6,  +25.2]   +34.0 [ +28.1,  +40.2]   +41.8 [ +35.4,  +48.1]
+PyramidKV          query-influenced    +22.0 [ +17.1,  +27.1]   +12.2 [  +7.8,  +16.8]   +12.4 [  +7.7,  +17.1]
+TOVA               query-influenced    +14.8 [ +11.9,  +17.8]   +14.6 [ +11.8,  +17.7]           not implemented
+KeyDiff            query-agnostic       +3.2 [  -0.0,   +6.5]    +5.8 [  +1.6,   +9.8]           not implemented
+H2O                query-influenced     +1.4 [  -1.5,   +4.6]           not implemented           not implemented
+Value-aware        query-influenced     +2.5 [  +0.2,   +5.3]           not implemented           not implemented
+BUZZ               query-influenced     +0.8 [  -4.2,   +5.8]           not implemented           not implemented
+KIVI (ungrouped)   no keep-or-drop rule    +1.5 [  +0.0,   +3.8]           not implemented           not implemented
+ChunkKV            query-influenced            not implemented   +34.8 [ +28.8,  +40.6]           not implemented
+ExpectedAttention  query-influenced            not implemented    +8.5 [  +4.7,  +12.5]           not implemented
+Knorm              query-agnostic              not implemented    +2.0 [  -0.7,   +4.8]           not implemented
+Full cache         none                 +0.0 [  +0.0,   +0.0]   (control: reordering only)
+
+# Sign agreement across implementations, for the policies both have:
+StreamingLLM       ours   -1.1, kvpress   -1.1  same sign
+SnapKV             ours  +19.8, kvpress  +34.0  same sign
+PyramidKV          ours  +22.0, kvpress  +12.2  same sign
+TOVA               ours  +14.8, kvpress  +14.6  same sign
+KeyDiff            ours   +3.2, kvpress   +5.8  same sign
+sign flips: 0 of 5
+
+==============================================================================
+3. THREE POLICIES ONLY kvpress HAS
+==============================================================================
+# Not a validation of anything: this harness has no counterpart to compare against.
+# They are three more policies on the same documents, and what they are for is the
+# taxonomy: a query-agnostic rule should not care whether the question is visible,
+# and a query-influenced one should.
+
+policy             taxonomy level      hidden  visible                      gap
+ChunkKV            query-influenced      55.0     89.8    +34.8 [ +28.8,  +40.6] p=0.0001
+ExpectedAttention  query-influenced      50.0     58.5     +8.5 [  +4.7,  +12.5] p=0.0001
+Knorm              query-agnostic        28.5     30.5     +2.0 [  -0.7,   +4.8] p=0.1594
+
+# Every measured gap here, sorted, with its taxonomy level beside it. Every level
+# except the two marked + is the one Table 5 of the article already published,
+# so it cannot have been chosen to fit the number beside it. The two marked + were
+# assigned after these runs, from the rule each applies and not from its result.
+    -1.1 [  -4.0,   +1.6]  StreamingLLM       kvpress    level 1  (query-agnostic)
+    -1.1 [  -4.0,   +1.6]  StreamingLLM       ours       level 1  (query-agnostic)
+    +0.8 [  -4.2,   +5.8]  BUZZ               ours       level 2  (query-influenced)
+    +1.4 [  -1.5,   +4.6]  H2O                ours       level 2  (query-influenced)
+    +1.5 [  +0.0,   +3.8]  KIVI (ungrouped)   ours       level 0+ (no keep-or-drop rule)
+    +2.0 [  -0.7,   +4.8]  Knorm              kvpress    level 1  (query-agnostic)
+*   +2.5 [  +0.2,   +5.3]  Value-aware        ours       level 2  (query-influenced)
+    +3.2 [  -0.0,   +6.5]  KeyDiff            ours       level 1  (query-agnostic)
+*   +5.8 [  +1.6,   +9.8]  KeyDiff            kvpress    level 1  (query-agnostic)
+*   +8.5 [  +4.7,  +12.5]  ExpectedAttention  kvpress    level 2+ (query-influenced)
+*  +12.2 [  +7.8,  +16.8]  PyramidKV          kvpress    level 2  (query-influenced)
+*  +14.6 [ +11.8,  +17.7]  TOVA               kvpress    level 2  (query-influenced)
+*  +14.8 [ +11.9,  +17.8]  TOVA               ours       level 2  (query-influenced)
+*  +19.8 [ +14.6,  +25.2]  SnapKV             ours       level 2  (query-influenced)
+*  +22.0 [ +17.1,  +27.1]  PyramidKV          ours       level 2  (query-influenced)
+*  +34.0 [ +28.1,  +40.2]  SnapKV             kvpress    level 2  (query-influenced)
+*  +34.8 [ +28.8,  +40.6]  ChunkKV            kvpress    level 2  (query-influenced)
+# * marks an interval that excludes zero. + marks a level assigned after the runs.
+
+level 0 (no keep-or-drop rule)  1 measurements, gap +1.5 to +1.5
+level 1 (query-agnostic      )  5 measurements, gap -1.1 to +5.8
+level 2 (query-influenced    ) 11 measurements, gap +0.8 to +34.8
+
+# KIVI is held out of what follows: it evicts nothing, so it has no rule to class.
+no query-agnostic policy exceeds +5.8 points.
+8 of 11 query-influenced measurements exceed that, 7 of them by more than 12 points.
+the 3 that do not: H2O (ours, +1.4), Value-aware (ours, +2.5), BUZZ (ours, +0.8)
+dropping the 2 levels assigned after the runs leaves 7 of 10 above the bound, so the
+statement does not rest on a classification made with the answer in view.
+so the level bounds the gap from above when it is 1, and does not predict it when it is 2:
+reading attention a query produced is necessary for a large gap here and not sufficient.
+
+==============================================================================
+4. WHAT THIS CANNOT CLOSE
+==============================================================================
+# Presses that exist in kvpress but cannot be measured through this harness. The
+# reasons are read from KVPRESS_CANNOT in kv_bench.py, not restated here.
+  adakv          allocates per head and returns the cache unshrunk, masking at read time through kvpress's patched attention
+  duoattention   splits heads into retrieval and streaming kinds, so the budget is per head and the cache is not shortened
+  kvzip          compresses in a post-pass that needs the tokeniser and kvpress's own pipeline, which would replace this harness's prompting
+
+# Policies with no press in kvpress. An earlier version of this script said no
+# reference implementation of them existed anywhere. That was wrong for two of the
+# three and is corrected here: absence from kvpress is not absence from the world,
+# and the three cases are not alike.
+  H2O            has a press (ObservedAttentionPress); simply not run here
+  KIVI (ungrouped) the authors release an implementation (github.com/jy-yuan/KIVI), of the
+                 grouped form; the ungrouped variant measured here is this review's own
+                 simplification, so a like-for-like check means running their code on
+                 the grouped setting, which the harness also has rows for
+  BUZZ           the authors release an implementation (github.com/danielfang001/buzz-llm);
+                 not run here, and outside kvpress so not reachable by this script
+  Value-aware    no released implementation found
+
+5 of 9 policies could be compared against a reference implementation at all.
+  3 reproduce within the interval, in both conditions: StreamingLLM, TOVA, KeyDiff
+  2 diverge and are not yet explained: PyramidKV, SnapKV
+  1 more is reachable inside kvpress: H2O against ObservedAttentionPress.
+  2 more are reachable outside it: KIVI and BUZZ both have author-released code,
+    which would have to be run on its own terms rather than through a press.
+  1 has no implementation we could find: the value-aware criterion.
+A divergence is a finding and not a failure, but it is not a reproduction, and
+nothing here should be written up as one until it is explained.
+
+==============================================================================
+5. MACHINE-CHECKED BLOCK FOR tab:kvpress
+==============================================================================
+# policy, then: hidden ours, hidden kvpress, visible ours, visible kvpress,
+# gap ours, gap kvpress. A policy only one side implements gives three numbers,
+# its two scores and its gap, matching the dashes in the article's row.
+full           95.6 95.6 95.6 95.6 0.0 0.0
+streamingllm   37.4 37.4 36.3 36.3 -1.1 -1.1
+snapkv         57.4 42.3 77.2 76.3 19.8 34.0
+pyramidkv      52.7 7.7 74.7 19.9 22.0 12.2
+tova           64.1 64.0 78.8 78.6 14.8 14.6
+keydiff        69.9 70.2 73.1 76.0 3.2 5.8
+chunkkv        55.0 89.8 34.8
+expected       50.0 58.5 8.5
+knorm          28.5 30.5 2.0

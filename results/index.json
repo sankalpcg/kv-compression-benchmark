@@ -169,6 +169,74 @@
   "samples": 130,
   "taskset": "ruler"
  },
+ "ruler-llama-3b-4k-obswin1": {
+  "conditions": [
+   "qhidden",
+   "qvisible"
+  ],
+  "methods": 2,
+  "model": "unsloth/Llama-3.2-3B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "SnapKV with OBS_WINDOW=1, everything else held fixed. The four obswin sets isolate the observation-window width from the pooling and layer allocation that vary with it across SnapKV, PyramidKV and TOVA.",
+  "ratios": [
+   0.2,
+   1.0
+  ],
+  "rows": 520,
+  "samples": 130,
+  "taskset": "ruler"
+ },
+ "ruler-llama-3b-4k-obswin128": {
+  "conditions": [
+   "qhidden",
+   "qvisible"
+  ],
+  "methods": 2,
+  "model": "unsloth/Llama-3.2-3B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "SnapKV with OBS_WINDOW=128, everything else held fixed. The four obswin sets isolate the observation-window width from the pooling and layer allocation that vary with it across SnapKV, PyramidKV and TOVA.",
+  "ratios": [
+   0.2,
+   1.0
+  ],
+  "rows": 520,
+  "samples": 130,
+  "taskset": "ruler"
+ },
+ "ruler-llama-3b-4k-obswin32": {
+  "conditions": [
+   "qhidden",
+   "qvisible"
+  ],
+  "methods": 2,
+  "model": "unsloth/Llama-3.2-3B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "SnapKV with OBS_WINDOW=32, everything else held fixed. The four obswin sets isolate the observation-window width from the pooling and layer allocation that vary with it across SnapKV, PyramidKV and TOVA.",
+  "ratios": [
+   0.2,
+   1.0
+  ],
+  "rows": 520,
+  "samples": 130,
+  "taskset": "ruler"
+ },
+ "ruler-llama-3b-4k-obswin8": {
+  "conditions": [
+   "qhidden",
+   "qvisible"
+  ],
+  "methods": 2,
+  "model": "unsloth/Llama-3.2-3B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "SnapKV with OBS_WINDOW=8, everything else held fixed. The four obswin sets isolate the observation-window width from the pooling and layer allocation that vary with it across SnapKV, PyramidKV and TOVA.",
+  "ratios": [
+   0.2,
+   1.0
+  ],
+  "rows": 520,
+  "samples": 130,
+  "taskset": "ruler"
+ },
  "ruler-llama-3b-4k-qdecoy": {
   "conditions": [
    "qdecoy"
@@ -209,6 +277,7 @@
   "methods": 10,
   "model": "unsloth/Llama-3.2-3B-Instruct",
   "nominal_tokens": 4096,
+  "note": "Fifty-trial replication of the 3B 4k cell. Its qhidden half is the sample behind Table 19, the failure-mode classification, at n=400 per policy over the eight needle tasks.",
   "ratios": [
    0.2,
    1.0
@@ -310,6 +379,24 @@
   "samples": 130,
   "taskset": "ruler"
  },
+ "ruler-llama-8b-16k-qhidden-kivigroup32": {
+  "conditions": [
+   "qhidden"
+  ],
+  "methods": 2,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 16384,
+  "note": "KIVI with KIVI_GROUP=32, the group size its paper specifies. Every other committed KIVI row used KIVI_GROUP=0, one scale per key channel across the whole sequence. Pairs against the qhidden sets at the same length on (task, trial); the uncompressed row is re-measured here so the cell carries its own control.",
+  "ratios": [
+   0.1,
+   0.2,
+   0.5,
+   1.0
+  ],
+  "rows": 520,
+  "samples": 130,
+  "taskset": "ruler"
+ },
  "ruler-llama-8b-16k-qvisible": {
   "conditions": [
    "qvisible"
@@ -355,6 +442,91 @@
   "samples": 130,
   "taskset": "ruler"
  },
+ "ruler-llama-8b-4k-kvpress": {
+  "conditions": [
+   "qhidden",
+   "qvisible"
+  ],
+  "methods": 6,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "Selection performed by NVIDIA's kvpress rather than by this harness: the press compresses during prefill and everything else -- prompts, decode loop, scorer, dataset order, budget -- is this review's, so a difference in score is a difference in selection. Six policies this review also implements. Reported in Section 7.5 as the reference-implementation check. kvpress run under transformers 5.2.0. Two caveats for anyone reading the rows directly. The kept-fraction field on the PyramidKV rows of this set is the longest layer's length rather than the mean across layers, because the cache is ragged and the accounting was wrong when this ran; the SCORES are unaffected, since what was mis-stated is the budget label and not the cache that served the answer. kvpress was installed unpinned and resolves to 0.5.5.",
+  "ratios": [
+   0.2,
+   1.0
+  ],
+  "rows": 1560,
+  "samples": 130,
+  "taskset": "ruler"
+ },
+ "ruler-llama-8b-4k-kvpress-more": {
+  "conditions": [
+   "qhidden",
+   "qvisible"
+  ],
+  "methods": 4,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "Same arrangement as ruler-llama-8b-4k-kvpress, for the three presses this harness has no counterpart to: ChunkKV, Knorm and ExpectedAttention. Not a validation -- there is nothing here to validate them against -- but three further policies on the same documents, used in Section 7.5 to test whether the taxonomy level predicts the size of the query-visibility gap. The full-cache control is repeated here, and all 260 of its rows are identical to the other run's across both conditions -- the same scores and the same generated text, not merely the same mean -- which is what licenses reading a difference anywhere else in these two sets as a difference in selection.",
+  "ratios": [
+   0.2,
+   1.0
+  ],
+  "rows": 1040,
+  "samples": 130,
+  "taskset": "ruler"
+ },
+ "ruler-llama-8b-4k-kvpress-nopool": {
+  "conditions": [
+   "qhidden",
+   "qvisible"
+  ],
+  "methods": 2,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "SnapKV and PyramidKV under kvpress with its attention-score smoothing switched off (kernel_size=1 against a default of 5). It was pushed to test whether smoothing explains why these two policies disagree with this harness while StreamingLLM, TOVA and KeyDiff do not, on the belief that this harness did no smoothing. That belief was wrong twice over: the harness smooths, and both implementations smooth the same way, F.avg_pool1d over a sliding kernel. They differ only in width, kvpress 5 against this harness's 7, the latter recorded in the article's policy-parameter table. Setting the kernel to 1 therefore moves kvpress further from this harness rather than onto it, and the result follows: SnapKV falls from 42.3 to 31.8 with the question hidden, against 57.4 here, and PyramidKV does not move. The set is kept as a third point on the width axis and as the record of a diagnostic designed against a false premise. The run that would settle it is kernel_size=7, which makes the smoothing identical; it has not been made. The query-visibility gap survives here too and is wider, 41.8 points for SnapKV. kvpress 0.5.5, pinned.",
+  "ratios": [
+   0.2
+  ],
+  "rows": 520,
+  "samples": 130,
+  "taskset": "ruler"
+ },
+ "ruler-llama-8b-4k-kvpress-recheck": {
+  "conditions": [
+   "qhidden",
+   "qvisible"
+  ],
+  "methods": 2,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "PyramidKV under kvpress repeated with the ragged-cache accounting corrected. The first run reported the longest layer's length as the kept fraction, 39.0 per cent, where a ragged cache needs the mean across layers; the mean is 20.00 per cent of the uncompressed cache, so the budget was right all along and only its label was wrong. All 520 rows reproduce the first run exactly -- identical scores and identical generated text, from a third independent session -- so PyramidKV's 7.7 under kvpress is a score at a genuine fifth of the cache and not an artefact of a mis-set budget. kvpress 0.5.5, pinned.",
+  "ratios": [
+   0.2,
+   1.0
+  ],
+  "rows": 520,
+  "samples": 130,
+  "taskset": "ruler"
+ },
+ "ruler-llama-8b-4k-qhidden-kivigroup32": {
+  "conditions": [
+   "qhidden"
+  ],
+  "methods": 2,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "KIVI with KIVI_GROUP=32, the group size its paper specifies. Every other committed KIVI row used KIVI_GROUP=0, one scale per key channel across the whole sequence. Pairs against the qhidden sets at the same length on (task, trial); the uncompressed row is re-measured here so the cell carries its own control.",
+  "ratios": [
+   0.1,
+   0.2,
+   0.5,
+   1.0
+  ],
+  "rows": 520,
+  "samples": 130,
+  "taskset": "ruler"
+ },
  "ruler-llama-8b-4k-qhidden-part1": {
   "conditions": [
    "qhidden"
@@ -390,6 +562,41 @@
   "samples": 130,
   "taskset": "ruler"
  },
+ "ruler-llama-8b-4k-qhidden-promptlingua2": {
+  "conditions": [
+   "qhidden"
+  ],
+  "mean_realised_keep_rate": 0.2076,
+  "methods": 1,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "Prompt-level compression at a target keep-rate of 0.20, realised at 0.208, on the same RULER 4,096-token documents as ruler-llama-8b-4k-qhidden-part1 and -part2, so the two are paired.",
+  "prompt_compressor": "llmlingua2",
+  "ratios": [
+   1.0
+  ],
+  "rows": 130,
+  "samples": 10,
+  "taskset": "ruler"
+ },
+ "ruler-llama-8b-4k-qhidden-promptlonglingua": {
+  "conditions": [
+   "qhidden"
+  ],
+  "mean_realised_keep_rate": 1.0,
+  "methods": 1,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "Unusable, and the cause is a library incompatibility rather than memory or usage. Three attempts: scorer on one card (OutOfMemoryError), scorer sharded over two (no OOM, ValueError on 120 samples and AssertionError on 10), and the haystack cut into twenty passages (identical failure). Reproduced outside the harness on CPU with a small model: llmlingua's iterative_compress_prompt rebuilds the cache with `for k, v in past_key_values`, the legacy tuple layout, which the Cache object of transformers 5 does not yield, so it raises before compressing anything. Identical under transformers 5.14.1 locally and 5.20.2 on the accelerator. Every sample ran with the context uncompressed, recorded as a keep-rate of 1.0, so the scores are the uncompressed baseline. Obtaining the arm needs an older transformers for the compressor than every other measurement here used, or a patch to the published code. No table uses it.",
+  "prompt_compressor": "longllmlingua",
+  "ratios": [
+   1.0
+  ],
+  "rows": 130,
+  "samples": 10,
+  "taskset": "ruler",
+  "unusable": true
+ },
  "ruler-llama-8b-4k-qvisible": {
   "conditions": [
    "qvisible"
@@ -421,6 +628,29 @@
   "samples": 130,
   "taskset": "ruler"
  },
+ "ruler-llama-8b-4k-reuse": {
+  "conditions": [
+   "qhidden",
+   "qreuse",
+   "qsecondvisible"
+  ],
+  "methods": 10,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "The multi-query reuse arm. RULER's multi-key haystacks hide several key-value needles and ask about one, so a second question over the same document exists: qsecondvisible compresses knowing the question it will be asked, qreuse compresses knowing the first and then asks the second, and the two target the same needle at the same budget so their difference is the cost of reuse. qhidden answers the question the sample came with and is a reference level rather than a paired comparator. Section 7.6 reports it; analysis/reuse_ci.py computes it.",
+  "ratios": [
+   0.2,
+   1.0
+  ],
+  "rows": 900,
+  "samples": 10,
+  "tasks": [
+   "niah_multikey_1",
+   "niah_multikey_2",
+   "niah_multikey_3"
+  ],
+  "taskset": "ruler"
+ },
  "ruler-llama-8b-8k-qhidden-b10-50": {
   "conditions": [
    "qhidden"
@@ -449,6 +679,24 @@
    1.0
   ],
   "rows": 1300,
+  "samples": 130,
+  "taskset": "ruler"
+ },
+ "ruler-llama-8b-8k-qhidden-kivigroup32": {
+  "conditions": [
+   "qhidden"
+  ],
+  "methods": 2,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 8192,
+  "note": "KIVI with KIVI_GROUP=32, the group size its paper specifies. Every other committed KIVI row used KIVI_GROUP=0, one scale per key channel across the whole sequence. Pairs against the qhidden sets at the same length on (task, trial); the uncompressed row is re-measured here so the cell carries its own control.",
+  "ratios": [
+   0.1,
+   0.2,
+   0.5,
+   1.0
+  ],
+  "rows": 520,
   "samples": 130,
   "taskset": "ruler"
  },

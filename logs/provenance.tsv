@@ -1,0 +1,53 @@
+run	model	accelerator	python	libraries
+kaggle_out_b05_try3	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_buzzfix	Qwen/Qwen2.5-3B-Instruct			
+kaggle_out_decoy3b4k	unsloth/Llama-3.2-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_distractrich	Qwen/Qwen2.5-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_distractrichcond	Qwen/Qwen2.5-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_gpu	Qwen/Qwen2.5-3B-Instruct			
+kaggle_out_loogle105	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_loogle16k	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_looglelong16k	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_looglelong32k	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_main	Qwen/Qwen2.5-3B-Instruct			
+kaggle_out_ruler3b16k	unsloth/Llama-3.2-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_ruler3b16kqvis	unsloth/Llama-3.2-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_ruler3b8k	unsloth/Llama-3.2-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_ruler3b8kqvis	unsloth/Llama-3.2-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_ruler7b	Qwen/Qwen2.5-7B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_ruler7bsmoke	Qwen/Qwen2.5-7B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB		
+kaggle_out_ruler	Qwen/Qwen2.5-3B-Instruct			
+kaggle_out_rulerllama16k	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama16kbudget	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama16kprobe	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama32k	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama32kbudget05	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama32kbudget05_sanky	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama32kprobe	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama3b	unsloth/Llama-3.2-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama3bqvis	unsloth/Llama-3.2-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama3bsmoke	unsloth/Llama-3.2-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama8k	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama8kbudget	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllama	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB		
+kaggle_out_rulerllamaqvis16k	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllamaqvis32k	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllamaqvis8k	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerllamaqvis	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB		
+kaggle_out_rulerllamaqvisfull	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB		
+kaggle_out_rulerllamarest	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB		
+kaggle_out_rulerqvis	Qwen/Qwen2.5-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB		
+kaggle_out_rulerqwen16k	Qwen/Qwen2.5-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerqwen8k	Qwen/Qwen2.5-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerqwenqvis16k	Qwen/Qwen2.5-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_rulerqwenqvis8k	Qwen/Qwen2.5-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_samp50	unsloth/Llama-3.2-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_samp50qvis	unsloth/Llama-3.2-3B-Instruct	cuda:0 Tesla T4 14.6 GiB; cuda:1 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+kaggle_out_thesis2	Qwen/Qwen2.5-3B-Instruct			
+kaggle_out_thesis	Qwen/Qwen2.5-3B-Instruct			
+ruler-llama-8b-4k-qhidden-promptlingua2	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+ruler-llama-8b-4k-qhidden-promptlonglingua	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.20.2
+ruler-llama-8b-4k-kvpress	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.2.0  kvpress 0.5.5 (selection; installed unpinned, version inferred -- 0.5.5 of 2026-09-17 was the newest release on PyPI on both run dates and none landed between them)
+ruler-llama-8b-4k-kvpress-more	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.2.0  kvpress 0.5.5 (selection; installed unpinned, version inferred -- 0.5.5 of 2026-09-17 was the newest release on PyPI on both run dates and none landed between them)
+ruler-llama-8b-4k-kvpress-recheck	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.2.0  kvpress 0.5.5 (selection; pinned)
+ruler-llama-8b-4k-kvpress-nopool	NousResearch/Meta-Llama-3.1-8B-Instruct	cuda:0 Tesla T4 14.6 GiB	python 3.13.16	torch 2.11.0+cu130  cuda 13.0  transformers 5.2.0  kvpress 0.5.5 (selection; pinned; kernel_size=1)

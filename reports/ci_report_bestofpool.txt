@@ -1,0 +1,30 @@
+# Best with the question visible against best with it hidden
+# budget 20 per cent, winner re-selected inside every replicate
+# bootstrap: 10000 replicates, seed 20261111, cluster = task, unit = trial
+# A positive difference means a system free to choose any policy
+# does better when the compressor can see the question.
+
+## Pool: all nine policies
+Cell               best visible                 best hidden                  difference [95% CI]
+Llama-3.1-8B 4K    KIVI (ungrouped) 95.4        KIVI (ungrouped) 93.8         +1.5 [ +0.0,  +3.8] p=0.2512 not separated
+Llama-3.1-8B 8K    KIVI (ungrouped) 91.8        KIVI (ungrouped) 91.8         +0.0 [ -2.3,  +2.3] p=1.0000 not separated
+Llama-3.1-8B 16K   KIVI (ungrouped) 89.0        KIVI (ungrouped) 89.5         -0.5 [ -3.4,  +2.6] p=0.7616 not separated
+Llama-3.1-8B 32K   SnapKV 85.7                  KIVI (ungrouped) 81.5         +4.2 [ +0.4,  +8.3] p=0.0296 SEPARATES
+Qwen2.5-3B 4K      KIVI (ungrouped) 80.7        KIVI (ungrouped) 81.7         -1.0 [ -3.9,  +1.7] p=0.4786 not separated
+Qwen2.5-3B 8K      KIVI (ungrouped) 75.2        KIVI (ungrouped) 71.2         +4.0 [ -0.7,  +8.9] p=0.1036 not separated
+Qwen2.5-3B 16K     KIVI (ungrouped) 66.7        KIVI (ungrouped) 64.7         +2.1 [ -1.0,  +6.8] p=0.1566 not separated
+Llama-3.2-3B 4K    KIVI (ungrouped) 90.0        KIVI (ungrouped) 90.9         -1.0 [ -3.6,  +1.4] p=0.4370 not separated
+LooGLE 16K         PyramidKV 52.9               KIVI (ungrouped) 47.4         +5.6 [ +1.6, +10.7] p=0.0022 SEPARATES
+
+## Pool: eviction policies only
+Cell               best visible                 best hidden                  difference [95% CI]
+Llama-3.1-8B 4K    TOVA 78.8                    KeyDiff 69.9                  +9.0 [ +4.8, +13.3] p=0.0001 SEPARATES
+Llama-3.1-8B 8K    TOVA 77.3                    KeyDiff 66.7                 +10.7 [ +5.9, +14.0] p=0.0001 SEPARATES
+Llama-3.1-8B 16K   PyramidKV 82.9               TOVA 67.0                    +15.9 [+11.2, +20.7] p=0.0001 SEPARATES
+Llama-3.1-8B 32K   SnapKV 85.7                  TOVA 69.5                    +16.2 [+10.9, +21.1] p=0.0001 SEPARATES
+Qwen2.5-3B 4K      SnapKV 64.2                  KeyDiff 58.4                  +5.8 [ +1.6, +12.0] p=0.0060 SEPARATES
+Qwen2.5-3B 8K      SnapKV 64.6                  KeyDiff 54.8                  +9.7 [ +5.1, +15.5] p=0.0001 SEPARATES
+Qwen2.5-3B 16K     SnapKV 66.1                  TOVA 50.5                    +15.6 [ +9.7, +19.8] p=0.0001 SEPARATES
+Llama-3.2-3B 4K    SnapKV 74.3                  KeyDiff 64.7                  +9.6 [ +4.4, +14.9] p=0.0002 SEPARATES
+LooGLE 16K         PyramidKV 52.9               H2O 40.8                     +12.2 [ +6.5, +18.2] p=0.0001 SEPARATES
+

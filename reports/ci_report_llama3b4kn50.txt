@@ -14,7 +14,7 @@ Llama-3.2-3B-Instruct
   KeyDiff                  62.0 [ 60.2, 63.9]
   Value-aware              35.3 [ 33.2, 37.4]
   BUZZ                     22.1 [ 20.0, 24.3]
-  KIVI (quantisation)      90.6 [ 88.8, 92.3]
+  KIVI (ungrouped)         90.6 [ 88.8, 92.3]
 
 ==============================================================================
 PAIRED CONTRASTS
@@ -41,7 +41,7 @@ PAIRED CONTRASTS
   KeyDiff @ 20%                                            +3.4 [  +1.7,  +5.3] p=0.0004 SEPARATES
   Value-aware @ 20%                                        +1.7 [  +0.2,  +3.2] p=0.0238 SEPARATES
   BUZZ @ 20%                                               +5.7 [  +3.1,  +8.3] p=0.0001 SEPARATES
-  KIVI (quantisation) @ 20%                                +1.1 [  -0.1,  +2.3] p=0.0706 not separated
+  KIVI (ungrouped) @ 20%                                   +1.1 [  -0.1,  +2.3] p=0.0706 not separated
   Full cache (control) @ 100%                              -0.1 <- uncompressed baseline, reordering effect only
 
 # primary model for tab:rulerci: Llama-3.2-3B-Instruct
@@ -64,7 +64,7 @@ TOVA & 55.3 (53.2--57.4) \\
 KeyDiff & 62.0 (60.2--63.9) \\
 Value-aware & 35.3 (33.2--37.4) \\
 BUZZ & 22.1 (20.0--24.3) \\
-KIVI (quantisation) & 90.6 (88.8--92.3) \\
+KIVI (ungrouped) & 90.6 (88.8--92.3) \\
 \botrule
 \end{tabular}
 \end{table}

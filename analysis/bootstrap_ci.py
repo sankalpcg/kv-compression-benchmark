@@ -46,7 +46,7 @@ TASK_ORDER = ["niah_single_1", "niah_single_2", "niah_single_3",
 NICE = {"full": "Full cache", "streamingllm": "StreamingLLM", "h2o": "H2O",
         "snapkv": "SnapKV", "pyramidkv": "PyramidKV", "tova": "TOVA",
         "keydiff": "KeyDiff", "valueaware": "Value-aware", "buzz": "BUZZ",
-        "kivi": "KIVI (quantisation)"}
+        "kivi": "KIVI (ungrouped)"}
 ORDER = list(NICE)
 EVICTION = ["streamingllm", "h2o", "snapkv", "pyramidkv", "tova", "keydiff",
             "valueaware", "buzz"]

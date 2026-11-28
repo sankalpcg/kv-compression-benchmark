@@ -14,7 +14,7 @@ Meta-Llama-3.1-8B-Instruct
   KeyDiff                  64.8 [ 60.7, 68.8]
   Value-aware              39.8 [ 35.3, 44.5]
   BUZZ                     27.4 [ 22.3, 32.7]
-  KIVI (quantisation)      89.5 [ 85.5, 93.3]
+  KIVI (ungrouped)         89.5 [ 85.5, 93.3]
 
 ==============================================================================
 PAIRED CONTRASTS
@@ -41,7 +41,7 @@ PAIRED CONTRASTS
   KeyDiff @ 20%                                            +3.7 [  +0.4,  +7.1] p=0.0272 SEPARATES
   Value-aware @ 20%                                        +0.1 [  -1.4,  +2.1] p=0.9804 not separated
   BUZZ @ 20%                                               +1.0 [  -5.0,  +7.0] p=0.7496 not separated
-  KIVI (quantisation) @ 20%                                -0.5 [  -3.5,  +2.5] p=0.7528 not separated
+  KIVI (ungrouped) @ 20%                                   -0.5 [  -3.5,  +2.5] p=0.7528 not separated
   Full cache (control) @ 100%                              -0.2 <- uncompressed baseline, reordering effect only
 
 # primary model for tab:rulerci: Meta-Llama-3.1-8B-Instruct
@@ -64,7 +64,7 @@ TOVA & 67.0 (63.0--71.3) \\
 KeyDiff & 64.8 (60.7--68.8) \\
 Value-aware & 39.8 (35.3--44.5) \\
 BUZZ & 27.4 (22.3--32.7) \\
-KIVI (quantisation) & 89.5 (85.5--93.3) \\
+KIVI (ungrouped) & 89.5 (85.5--93.3) \\
 \botrule
 \end{tabular}
 \end{table}
