@@ -1,3 +1,21 @@
+ROW STATUS AFTER THE RAGGED-MASK BUG (2026-11-29)
+======================================================================
+  BLINDED      1416 rows  sdpa + ragged cache: every narrowed layer attended
+              to nothing. NOT a measurement of the policy.
+  EAGER_LEAK   1560 rows  eager + ragged cache: cached positions fine, causal
+              block over the question suffix erased. Unquantified.
+  CLEAN        9244 rows  uniform cache, so the patch never fired.
+              blinded: ruler-llama-8b-4k-kvpress              pyramidkv           260
+              blinded: ruler-llama-8b-4k-kvpress-matched      pyramidkv           212
+              blinded: ruler-llama-8b-4k-kvpress-matched      pyramidkvbeta       260
+              blinded: ruler-llama-8b-4k-kvpress-matched      pyramidkvmatched    260
+              blinded: ruler-llama-8b-4k-kvpress-nopool       pyramidkv           212
+              blinded: ruler-llama-8b-4k-kvpress-recheck      pyramidkv           212
+
+Every PyramidKV figure drawn from a kvpress set below is marked (blinded) and is
+excluded from every count. It is printed so the record is complete, not because
+it measures the policy.
+
 # Our selection against NVIDIA's kvpress, same prompts and same scorer
 # Llama-3.1-8B, 4,096 tokens, 13 RULER tasks, 10 trials, a fifth of the cache kept
 # 10000 replicates, seed 20261111, cluster = task, unit = trial, one draw shared by every cell
@@ -14,7 +32,7 @@ policy                ours  theirs    diff    ours  theirs    diff
 Full cache            95.6    95.6    +0.0    95.6    95.6    +0.0
 StreamingLLM          37.4    37.4    +0.0    36.3    36.3    +0.0
 SnapKV                57.4    42.3   -15.1    77.2    76.3    -0.8
-PyramidKV             52.7     7.7   -45.0    74.7    19.9   -54.8
+PyramidKV (blinded)    52.7     7.7   -45.0    74.7    19.9   -54.8
 TOVA                  64.1    64.0    -0.1    78.8    78.6    -0.2
 KeyDiff               69.9    70.2    +0.4    73.1    76.0    +3.0
 
@@ -26,7 +44,7 @@ KeyDiff               69.9    70.2    +0.4    73.1    76.0    +3.0
   Full cache           +0.0 [  +0.0,   +0.0]  p=1.0000  agrees
   StreamingLLM         +0.0 [  +0.0,   +0.0]  p=1.0000  agrees
   SnapKV              -15.1 [ -20.5,  -10.0]  p=0.0001  differs
-  PyramidKV           -45.0 [ -50.0,  -39.9]  p=0.0001  differs
+  PyramidKV           -45.0 [ -50.0,  -39.9]  p=0.0001  BLINDED, not classified
   TOVA                 -0.1 [  -0.2,   +0.0]  p=0.7134  agrees
   KeyDiff              +0.4 [  -2.4,   +3.2]  p=0.7980  agrees
 
@@ -34,13 +52,14 @@ KeyDiff               69.9    70.2    +0.4    73.1    76.0    +3.0
   Full cache           +0.0 [  +0.0,   +0.0]  p=1.0000  agrees
   StreamingLLM         +0.0 [  +0.0,   +0.0]  p=1.0000  agrees
   SnapKV               -0.8 [  -4.1,   +2.4]  p=0.6232  agrees
-  PyramidKV           -54.8 [ -58.0,  -51.1]  p=0.0001  differs
+  PyramidKV           -54.8 [ -58.0,  -51.1]  p=0.0001  BLINDED, not classified
   TOVA                 -0.2 [  -0.5,   +0.1]  p=0.2154  agrees
   KeyDiff              +3.0 [  -0.5,   +6.5]  p=0.1000  agrees
 
 reproduced in both conditions: StreamingLLM, TOVA, KeyDiff
-diverges in both conditions:   PyramidKV
+diverges in both conditions:   none
 diverges in one only:          SnapKV
+NOT MEASURED (blinded rows):   PyramidKV
 
 ==============================================================================
 1b. IS THE POOLING STEP WHAT THE TWO DISAGREE ABOUT?
@@ -48,10 +67,12 @@ diverges in one only:          SnapKV
 # Both implementations smooth attention scores before ranking them, and both do it
 # the same way: F.avg_pool1d over a sliding kernel. They differ in ONE number --
 # kvpress uses a width of 5, this harness 7, which the article's policy-parameter
-# table records. The run below sets kvpress's kernel to ONE, removing its smoothing
-# altogether, which makes it NARROWER than this harness rather than equal to it.
-# It is a third point on the width axis and not the matched comparison; the matched
-# one is kernel_size=7, which makes the smoothing identical and has not been run.
+# table records, and 5 is also the default in the authors' own code, so 7 is a
+# departure rather than a convention kvpress happens not to share. The run below
+# sets kvpress's kernel to ONE, removing its smoothing altogether, which makes it
+# NARROWER than this harness rather than equal to it. It is a third point on the
+# width axis and not the matched comparison; the matched one is kernel_size=7,
+# which section 1d reports.
 
 policy       condition      ours  kvpress      k=1 pooled gap    k=1 gap
 SnapKV       hidden         57.4     42.3     31.8      -15.1      -25.6
@@ -69,9 +90,155 @@ PyramidKV    visible    54.8 pooled ->  54.5 unpooled   unchanged
 Removing it takes kvpress's kernel from 5 to 1, which is FURTHER from this harness's
 7, and SnapKV moves further from this harness in step. That is what a monotone
 effect of kernel width would look like, so this run does not rule the smoothing out
-and is if anything weak evidence for it. The run that would settle it is kvpress at
-kernel_size=7: since both sides already average, matching the width makes the
-smoothing identical rather than merely closer. It has not been run.
+and is if anything weak evidence for it. The run that settles it is kvpress at
+kernel_size=7, where the smoothing becomes identical rather than merely closer,
+and section 1d reports it alongside the other two differences.
+
+==============================================================================
+1c. WHAT BUDGET DID kvpress's PyramidKV ACTUALLY RUN AT?
+==============================================================================
+# PyramidKV is a family of ramps parameterised by one number. The
+# authors' code (Zefan-Cai/KVCache-Factory, pyramidkv_utils.py) sets
+# beta = 20, which gives the last layer B/beta entries and the first
+# 2B - B/beta, where B is the uniform budget. This harness ramps from
+# 1.7B down to 0.3B, which is the same family at beta = 1/0.3 = 10/3.
+# The two agree layer for layer, so the departure is one number.
+#
+# The rule also has a floor: it needs B/beta >= the observation window
+# or it abandons the pyramid and keeps a uniform SnapKV budget. At
+# beta = 20 and a window of 32 that floor is a prompt of about 3,200
+# tokens, which some RULER tasks are shorter than. Where the shortest
+# and longest layer are equal, the pyramid did not run at all.
+
+# 260 PyramidKV rows predate the per-layer length field and are read from the
+# recheck set instead, which reproduces them score for score.
+
+arm              condition    rows uniform  seq_len< seq_len>=    score
+pyramidkv        hidden        130      24      3114      3384      7.7
+pyramidkv        visible       130      24      3149      3428     19.9
+
+# The reported figure is therefore a blend of two budgets. Split by which one
+# ran:
+  pyramidkv        hidden     uniform (floor hit)  n= 24  score  33.3
+  pyramidkv        hidden     pyramid at beta=20   n=106  score   1.9
+  pyramidkv        visible    uniform (floor hit)  n= 24  score  54.2
+  pyramidkv        visible    pyramid at beta=20   n=106  score  12.1
+
+# The split itself is sound and the reading of it has changed. The rows where
+# the published ramp really ran are the ones that collapse, and the ones where
+# it did not run are the ones that behave. What the split tracks is not how
+# steep the ramp is but whether there is a ramp at all -- and the reason is
+# now known. A ramp means a cache of differing length per layer, a uniform
+# budget means a cache of one length, and only the first reaches the mask this
+# harness substituted for a ragged cache. Under sdpa that mask meant
+# attend-nowhere. So the dividing line is this harness's mask and not kvpress's
+# ramp, and the 24 uniform documents behave because they never reached it.
+
+==============================================================================
+1d. WHAT IS EACH DIFFERENCE WORTH?
+==============================================================================
+# Three things separate kvpress's selection from select_indices(), and all three
+# are parameters rather than disagreements about the method: the pooling width
+# (5 against 7), PyramidKV's layer ramp (beta 20 against 10/3), and the ranking
+# granularity (per key-value head against one ranking per layer over scores
+# averaged across heads, plus four protected sinks). Each rung below removes one
+# more of them. The last rung leaves the policy's own score as the only thing
+# that differs, so a disagreement surviving it is a disagreement about the score.
+#
+# 'agrees' means the paired interval on the difference from this harness contains
+# zero. reports/kvpress_fixC_predictions.txt fixed that reading before the rows
+# existed.
+
+  SnapKV, question hidden -- this harness scores 57.4
+  configuration                                                score   vs ours          95% interval 
+  kvpress as published, width 5                                 42.3     -15.1   [ -20.5,  -10.0]  differs
+  width 1                                                       31.8     -25.6   [ -31.9,  -19.3]  differs
+  width 7, matching this harness                                45.5     -11.9   [ -17.0,   -7.1]  differs
+  width 7, ranked over head-averaged scores, sinks protected    57.3      -0.1   [  -0.2,   +0.0]  AGREES
+
+  SnapKV, question visible -- this harness scores 77.2
+  configuration                                                score   vs ours          95% interval 
+  kvpress as published, width 5                                 76.3      -0.8   [  -4.1,   +2.4]  AGREES
+  width 1                                                       73.6      -3.6   [  -7.0,   -0.3]  differs
+  width 7, matching this harness                                77.8       0.6   [  -2.3,   +3.6]  AGREES
+  width 7, ranked over head-averaged scores, sinks protected    77.1      -0.1   [  -0.2,   +0.0]  AGREES
+
+  PyramidKV, question hidden -- this harness scores 52.7
+  configuration                                                score   vs ours          95% interval 
+  kvpress as published, width 5, beta 20                         7.7     -45.0   [ -50.0,  -39.9]  differs
+  width 1, beta 20                                               7.8     -44.8   [ -50.0,  -39.7]  differs
+  width 7, beta 20                                               6.9     -45.7   [ -50.6,  -40.8]  differs
+  width 7, beta 10/3 as here                                     2.3     -50.3   [ -55.8,  -44.9]  differs
+  width 7, beta 10/3, ranked over head-averaged scores, sinks     4.3     -48.3   [ -53.9,  -42.7]  differs
+
+  PyramidKV, question visible -- this harness scores 74.7
+  configuration                                                score   vs ours          95% interval 
+  kvpress as published, width 5, beta 20                        19.9     -54.8   [ -58.0,  -51.1]  differs
+  width 1, beta 20                                              20.2     -54.5   [ -58.0,  -50.9]  differs
+  width 7, beta 20                                              20.6     -54.1   [ -57.7,  -50.2]  differs
+  width 7, beta 10/3 as here                                    16.7     -57.9   [ -61.2,  -54.8]  differs
+  width 7, beta 10/3, ranked over head-averaged scores, sinks    12.5     -62.2   [ -66.4,  -58.2]  differs
+
+# Agreement document by document, not only on the average. Each cell is one
+# task and one trial, scored 0 or 1 on the needle tasks and a partial score on
+# the rest, so 'same' means the two implementations scored that document alike.
+  SnapKV matched         hidden   129 of 130 cells identical (99%), mean |difference| 0.001
+  SnapKV matched         visible  129 of 130 cells identical (99%), mean |difference| 0.001
+  PyramidKV matched      hidden    54 of 130 cells identical (42%), mean |difference| 0.483
+  PyramidKV matched      visible   37 of 130 cells identical (28%), mean |difference| 0.637
+# Byte-identical generation is not expected even where the selection matches:
+# kvpress recomputes the window attention from pre-RoPE query states, and a tie
+# in bfloat16 can fall either way.
+
+==============================================================================
+1e. IS THE PYRAMIDKV DISAGREEMENT ABOUT THE POLICY OR ABOUT THE CACHE?
+==============================================================================
+# READ THIS SECTION AS A RECORD OF HOW THE CAUSE WAS FOUND, NOT AS A
+# CONTROL. It was built to test a hypothesis that turned out to be
+# wrong: that kvpress's pinned transformers 5.2.0 explained PyramidKV's
+# collapse, a ragged cache being what PyramidKV alone was then thought
+# to produce. The reasoning was sound and the conclusion was not, and
+# the flaw is instructive. This control was built WITHOUT setting
+# ATTN_IMPL, so it ran under eager while every kvpress arm ran under
+# sdpa, and the attention implementation was the one variable that
+# mattered. It therefore shows that the LIBRARY is not the cause, which
+# is true and useful, and it cannot show that the policy is, which is
+# what it was read as saying. Its own PyramidKV rows carry the eager
+# form of the same mask fault. The reproduction below is a statement
+# about determinism across hardware and libraries and not about
+# correctness.
+
+# Does it reproduce the rows this article already reports?
+  method      condition  rows      same score       same text
+  Full cache  hidden      130       130 (100%)       130 (100%)
+  Full cache  visible     130       130 (100%)       130 (100%)
+  PyramidKV   hidden      130       130 (100%)       130 (100%)
+  PyramidKV   visible     130       130 (100%)       130 (100%)
+  SnapKV      hidden      130       130 (100%)       130 (100%)
+  SnapKV      visible     130       130 (100%)       130 (100%)
+# Same text, not merely the same score, and on different hardware. The library
+# is not what separates the two implementations.
+
+# Is this harness's own PyramidKV cache ragged? Until this run its per-layer
+# lengths were never recorded, so its raggedness was read off the budget line
+# rather than observed.
+  SnapKV      260 rows,   0 ragged, shortest layer 461-815, longest 461-815
+  PyramidKV   260 rows, 260 ragged, shortest layer 138-245, longest 784-1386
+  kvpress b10/3 260 rows, 260 ragged, shortest layer 138-244, longest 783-1385
+# The two ragged caches are the same cache, to within the rounding of one entry.
+
+# The ladder above was built to find which POLICY parameter explained
+# the disagreement, and the answer is that none of them does, because
+# the disagreement was not about the policy. Every rung of it ran under
+# sdpa on a ragged cache, so every rung is blinded and the rungs are
+# kept here only as the record of a diagnostic built on a wrong premise.
+# The pooling width, the ramp and the ranking were each matched in turn
+# and the score stayed near zero throughout, which is what a blinded
+# mask predicts and no policy parameter does. Its one real finding is
+# the SnapKV ladder, which is uniform at every rung and therefore sound:
+# width 5 to 7 is worth 3.2 points and the head-averaged ranking with
+# pinned sinks is worth the remaining 11.8. raggedfix2 rebuilds the
+# PyramidKV rungs on a corrected mask.
 
 ==============================================================================
 2. DOES THE QUERY-VISIBILITY GAP SURVIVE THE CHANGE OF IMPLEMENTATION?
@@ -83,7 +250,7 @@ smoothing identical rather than merely closer. It has not been run.
 policy             taxonomy level                   gap, ours             gap, kvpress         gap, kvpress k=1
 StreamingLLM       query-agnostic       -1.1 [  -4.0,   +1.6]    -1.1 [  -4.0,   +1.6]           not implemented
 SnapKV             query-influenced    +19.8 [ +14.6,  +25.2]   +34.0 [ +28.1,  +40.2]   +41.8 [ +35.4,  +48.1]
-PyramidKV          query-influenced    +22.0 [ +17.1,  +27.1]   +12.2 [  +7.8,  +16.8]   +12.4 [  +7.7,  +17.1]
+PyramidKV          query-influenced    +22.0 [ +17.1,  +27.1]                   BLINDED                   BLINDED
 TOVA               query-influenced    +14.8 [ +11.9,  +17.8]   +14.6 [ +11.8,  +17.7]           not implemented
 KeyDiff            query-agnostic       +3.2 [  -0.0,   +6.5]    +5.8 [  +1.6,   +9.8]           not implemented
 H2O                query-influenced     +1.4 [  -1.5,   +4.6]           not implemented           not implemented
@@ -98,10 +265,10 @@ Full cache         none                 +0.0 [  +0.0,   +0.0]   (control: reorde
 # Sign agreement across implementations, for the policies both have:
 StreamingLLM       ours   -1.1, kvpress   -1.1  same sign
 SnapKV             ours  +19.8, kvpress  +34.0  same sign
-PyramidKV          ours  +22.0, kvpress  +12.2  same sign
+PyramidKV          ours  +22.0, kvpress BLINDED  not compared
 TOVA               ours  +14.8, kvpress  +14.6  same sign
 KeyDiff            ours   +3.2, kvpress   +5.8  same sign
-sign flips: 0 of 5
+sign flips: 0 of 4 compared
 
 ==============================================================================
 3. THREE POLICIES ONLY kvpress HAS
@@ -120,6 +287,7 @@ Knorm              query-agnostic        28.5     30.5     +2.0 [  -0.7,   +4.8]
 # except the two marked + is the one Table 5 of the article already published,
 # so it cannot have been chosen to fit the number beside it. The two marked + were
 # assigned after these runs, from the rule each applies and not from its result.
+  WITHDRAWN  +12.2 [  +7.8,  +16.8]  PyramidKV          kvpress    (blinded: not a measurement, excluded from every count below)
     -1.1 [  -4.0,   +1.6]  StreamingLLM       kvpress    level 1  (query-agnostic)
     -1.1 [  -4.0,   +1.6]  StreamingLLM       ours       level 1  (query-agnostic)
     +0.8 [  -4.2,   +5.8]  BUZZ               ours       level 2  (query-influenced)
@@ -130,7 +298,6 @@ Knorm              query-agnostic        28.5     30.5     +2.0 [  -0.7,   +4.8]
     +3.2 [  -0.0,   +6.5]  KeyDiff            ours       level 1  (query-agnostic)
 *   +5.8 [  +1.6,   +9.8]  KeyDiff            kvpress    level 1  (query-agnostic)
 *   +8.5 [  +4.7,  +12.5]  ExpectedAttention  kvpress    level 2+ (query-influenced)
-*  +12.2 [  +7.8,  +16.8]  PyramidKV          kvpress    level 2  (query-influenced)
 *  +14.6 [ +11.8,  +17.7]  TOVA               kvpress    level 2  (query-influenced)
 *  +14.8 [ +11.9,  +17.8]  TOVA               ours       level 2  (query-influenced)
 *  +19.8 [ +14.6,  +25.2]  SnapKV             ours       level 2  (query-influenced)
@@ -141,13 +308,13 @@ Knorm              query-agnostic        28.5     30.5     +2.0 [  -0.7,   +4.8]
 
 level 0 (no keep-or-drop rule)  1 measurements, gap +1.5 to +1.5
 level 1 (query-agnostic      )  5 measurements, gap -1.1 to +5.8
-level 2 (query-influenced    ) 11 measurements, gap +0.8 to +34.8
+level 2 (query-influenced    ) 10 measurements, gap +0.8 to +34.8
 
 # KIVI is held out of what follows: it evicts nothing, so it has no rule to class.
 no query-agnostic policy exceeds +5.8 points.
-8 of 11 query-influenced measurements exceed that, 7 of them by more than 12 points.
+7 of 10 query-influenced measurements exceed that, 6 of them by more than 12 points.
 the 3 that do not: H2O (ours, +1.4), Value-aware (ours, +2.5), BUZZ (ours, +0.8)
-dropping the 2 levels assigned after the runs leaves 7 of 10 above the bound, so the
+dropping the 2 levels assigned after the runs leaves 6 of 9 above the bound, so the
 statement does not rest on a classification made with the answer in view.
 so the level bounds the gap from above when it is 1, and does not predict it when it is 2:
 reading attention a query produced is necessary for a large gap here and not sufficient.
@@ -176,7 +343,8 @@ reading attention a query produced is necessary for a large gap here and not suf
 
 5 of 9 policies could be compared against a reference implementation at all.
   3 reproduce within the interval, in both conditions: StreamingLLM, TOVA, KeyDiff
-  2 diverge and are not yet explained: PyramidKV, SnapKV
+  1 diverge, with the cause attributed: SnapKV
+  1 could not be measured at all, its kvpress rows being blinded: PyramidKV
   1 more is reachable inside kvpress: H2O against ObservedAttentionPress.
   2 more are reachable outside it: KIVI and BUZZ both have author-released code,
     which would have to be run on its own terms rather than through a press.

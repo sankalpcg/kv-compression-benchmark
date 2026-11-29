@@ -88,6 +88,29 @@ KIVI_GROUP = int(os.environ.get("KIVI_GROUP", 0))
 # Must exceed a fact's token length or multi-token spans are fragmented.
 BUZZ_SEG = int(os.environ.get("BUZZ_SEG", 16))
 
+# PyramidKV's layer ramp, as a pair of multipliers on the uniform budget B: the
+# first layer gets PYRAMID_LO * B and the last PYRAMID_HI * B, interpolated
+# linearly, so the mean over layers is B exactly when the two sum to two.
+#
+# The authors' implementation parameterises the SAME family by a single number
+# beta (Zefan-Cai/KVCache-Factory, pyramidkv/pyramidkv_utils.py, `beta = 20`):
+#     min_num = (max_capacity_prompt - window) / beta      -> B / beta
+#     max_num = (max_capacity_prompt - window) * 2 - min_num -> (2 - 1/beta) * B
+# so their low multiplier is 1/beta and their high one is 2 - 1/beta. The ramp
+# run here is therefore theirs at beta = 1/0.3 = 3.33, where they ship 20. The
+# difference is large at the top of the stack: at a fifth of a 3,750-token
+# context beta = 20 leaves the last layer 38 entries of which 32 are the
+# protected window, against 225 here. That is a departure from the published
+# method and is recorded as one; PYRAMID_BETA exists so the comparison arm can
+# be run at this harness's value without the number being written twice.
+PYRAMID_LO = float(os.environ.get("PYRAMID_LO", 1.7))
+PYRAMID_HI = float(os.environ.get("PYRAMID_HI", 0.3))
+if abs(PYRAMID_LO + PYRAMID_HI - 2.0) > 1e-9:
+    raise SystemExit(
+        "PYRAMID_LO + PYRAMID_HI must be 2.0 so the ramp's mean over layers is "
+        "the uniform budget; got %.4f + %.4f" % (PYRAMID_LO, PYRAMID_HI))
+PYRAMID_BETA = 1.0 / PYRAMID_HI
+
 # Task set. 'synthetic' uses the generator in this file; 'ruler' and 'loogle'
 # load published benchmarks.
 TASKSET       = os.environ.get("TASKSET", "synthetic")
@@ -184,6 +207,12 @@ KVPRESS      = int(os.environ.get("KVPRESS", 0))
 # score-reading hooks need is both unnecessary here and ruinous at 4k, where one
 # eager attention matrix is about a gigabyte per layer.
 ATTN_IMPL    = os.environ.get("ATTN_IMPL", "eager")
+# Reproduce the pre-2026-11-29 ragged mask on purpose. The only use for this is
+# measuring what that bug cost: run a cell twice, once set and once not, and the
+# two differ in the mask and in nothing else -- same machine, same library, same
+# weights, same documents. Never set it for a row reported as a measurement of a
+# policy; build_kernel stamps LEGACY in the slug of any stage that does.
+LEGACY_MASK  = os.environ.get("LEGACY_MASK", "0") == "1"
 
 RULER_CONDITIONS = os.environ.get("RULER_CONDITIONS", "qhidden").split(",")
 _RULER_COND_OK = ("qhidden", "qvisible", "qdecoy", "qreuse", "qsecondvisible")
@@ -254,16 +283,95 @@ def rebind_cache(cache, kvs):
     return cache
 
 
+_MASK_DTYPE_SEEN = set()
+
+
+def _log_mask_dtype(am, attn_mod=None):
+    """Print the mask's dtype the first time a ragged layer resizes it.
+
+    The dtype is what the patch's correctness turns on, it differs between
+    attention implementations, and nothing else in the run reveals it. Printing
+    it once makes the record of a run say which semantics were in force.
+
+    Report the implementation the model actually resolved, not the ATTN_IMPL
+    environment variable. The two can differ: transformers falls back to eager
+    when a requested backend is unavailable, and a run that silently fell back
+    is exactly the run whose log must not claim otherwise.
+    """
+    if am.dtype in _MASK_DTYPE_SEEN:
+        return
+    _MASK_DTYPE_SEEN.add(am.dtype)
+    impl = None
+    try:
+        impl = attn_mod.config._attn_implementation
+    except Exception:
+        pass
+    print("ragged mask: resizing a %s mask (resolved impl=%s, ATTN_IMPL=%s)"
+          % (am.dtype, impl or "unknown", ATTN_IMPL), flush=True)
+
+
+def _repair_causal_block(am, q):
+    """Re-impose the causal triangle over the q new tokens.
+
+    Resizing alone trusts the content of the mask it was handed. That trust is
+    not always warranted. transformers sizes the one shared mask from LAYER 0's
+    cache length, but some versions compute the causal offset from the physical
+    cache length, which is the maximum over layers. When layer 0 is the longest
+    the two agree and the mask is right. When it is not -- which never happens
+    for PyramidKV, whose ramp puts the largest budget on layer 0, and happens
+    routinely for BUZZ, whose segment windows make the per-layer count
+    data-dependent -- every column satisfies the offset test and the triangle
+    arrives already flattened, so each new token can see the ones after it.
+
+    Measured on a 4-layer toy with layers [100, 160, 60, 120]: transformers
+    5.2.0 hands back all 45 of the strictly-upper-triangular cells attendable at
+    q = 10, under both eager and sdpa, while 5.20.2 hands back a correct mask.
+    Repairing here rather than pinning a library version keeps the harness
+    correct on both, and is a no-op whenever the triangle is already right.
+
+    Only the last q columns are touched. The cached positions are left as given,
+    so any padding structure in them survives.
+    """
+    if q < 2 or am.dim() != 4 or am.shape[-1] < q:
+        return am
+    rows = torch.arange(q, device=am.device).unsqueeze(1)
+    cols = torch.arange(q, device=am.device).unsqueeze(0)
+    future = cols > rows                      # strictly upper triangle
+    tail = am[..., -q:]
+    blocked = (~tail) if am.dtype == torch.bool else (tail < -1.0)
+    if bool((future & ~blocked).any()):
+        am = am.clone()
+        fill = False if am.dtype == torch.bool else torch.finfo(am.dtype).min
+        am[..., -q:] = torch.where(
+            future, torch.full_like(tail, fill), tail)
+    return am
+
+
 def install_ragged_mask_patch(model):
     """
-    PyramidKV gives each layer a different cache length. Llama builds ONE causal
-    mask for every layer from the global cache length, so a ragged cache throws
-    a shape error.
+    PyramidKV and BUZZ give each layer a different cache length. Llama builds
+    ONE causal mask and reuses it for every layer, sizing it from LAYER 0's
+    cache length (create_causal_mask passes layer_idx=0), so a ragged cache
+    throws a shape error on every layer that differs from layer 0.
 
-    In this harness batch=1 and nothing is padded, so the correct mask is simply
-    all-zeros of width (this layer's cache length + q_len). We wrap each
-    attention module and resize the mask when it does not match. This is a no-op
-    whenever every layer has the same length.
+    In this harness batch=1 and nothing is padded, so every cached position is
+    attendable and the only structure the mask carries is the causal block over
+    the q new tokens. We wrap each attention module and NARROW the mask to this
+    layer's width when it does not match, by keeping its last (past + q)
+    columns. This is a no-op whenever every layer has the same length.
+
+    It must narrow rather than rebuild. An earlier version wrote zeros of the
+    incoming mask's dtype, on the reasoning that an all-zero mask attends
+    everywhere. That is true of the additive float mask the eager attention
+    path supplies and false of the boolean mask sdpa supplies, where False
+    means masked: under ATTN_IMPL=sdpa the rebuilt mask told every layer
+    shorter than the longest to attend to nothing at all. It did not raise,
+    because a fully masked row returns zeros rather than NaN here, so
+    check_finite never saw it. The cost fell entirely on PyramidKV, the only
+    policy that leaves a ragged cache, and only on the sdpa runs, which is why
+    the kvpress comparison read PyramidKV at 7.7 while this harness's own eager
+    runs read it at 52.7. Slicing keeps whatever the dtype means and keeps the
+    causal block exact.
 
     Returns True if the patch installed.
     """
@@ -289,10 +397,40 @@ def install_ragged_mask_patch(model):
                         past = cache_layers(pkv)[li][0].shape[2]
                         q = hs.shape[1]
                         want = past + q
+                        if LEGACY_MASK:
+                            # The old behaviour, kept verbatim so the A/B is
+                            # honest: rebuild at this layer's width with zeros
+                            # of the incoming dtype, which means "attend
+                            # everywhere" to eager's additive float mask and
+                            # "attend to nothing" to sdpa's boolean one.
+                            if am.shape[-1] != want:
+                                _log_mask_dtype(am, attn_mod)
+                                kw["attention_mask"] = torch.zeros(
+                                    am.shape[0], 1, q, want,
+                                    dtype=am.dtype, device=am.device)
+                            return _orig(*args, **kw)
                         if am.shape[-1] != want:
-                            kw["attention_mask"] = torch.zeros(
-                                am.shape[0], 1, q, want,
-                                dtype=am.dtype, device=am.device)
+                            _log_mask_dtype(am, attn_mod)
+                            if am.shape[-1] >= want:
+                                am = am[..., -want:]
+                            else:
+                                # Reachable. The mask is sized from layer 0, not
+                                # from the longest layer, so any policy whose
+                                # layer 0 is not the longest arrives here. That
+                                # is never PyramidKV, whose ramp makes layer 0
+                                # the largest, but it is routinely BUZZ. Widen
+                                # with the value that means "attend", which is
+                                # dtype-dependent for the same reason as above.
+                                pad = torch.full(
+                                    am.shape[:-1] + (want - am.shape[-1],),
+                                    (True if am.dtype == torch.bool else 0),
+                                    dtype=am.dtype, device=am.device)
+                                am = torch.cat([pad, am], -1)
+                        # Outside the resize branch on purpose. A layer whose
+                        # width already matches can still have been handed a
+                        # flattened triangle, which is exactly what happens to
+                        # layer 0 itself when it is not the longest layer.
+                        kw["attention_mask"] = _repair_causal_block(am, q)
                     except Exception:
                         pass
                 return _orig(*args, **kw)
@@ -307,8 +445,8 @@ def install_ragged_mask_patch(model):
 def cache_seq_len(cache):
     """
     Cache length read from the tensors, so it is never stale.
-    Uses the MAX over layers: with PyramidKV the layers are ragged, and the
-    per-layer mask patch narrows the mask back down for the shorter ones.
+    Uses the MAX over layers: with PyramidKV and with BUZZ the layers are
+    ragged, and the per-layer mask patch resizes the mask for each of them.
     """
     return max(int(k.shape[2]) for k, _ in cache_layers(cache))
 
@@ -1285,8 +1423,9 @@ def select_indices(method, layer, n_layers, S, budget, sig, keys, vals):
         return _topk_with_protected(s, budget, S)
 
     if method == "pyramidkv":
-        # more budget to lower layers, less to higher; same total as uniform
-        lo, hi = 1.7, 0.3
+        # more budget to lower layers, less to higher; same total as uniform.
+        # See PYRAMID_LO/PYRAMID_HI: this is the published family at beta=10/3.
+        lo, hi = PYRAMID_LO, PYRAMID_HI
         frac = lo + (hi - lo) * (layer / max(1, n_layers - 1))
         b = int(round(budget * frac))
         s = win[layer].clone()
@@ -1449,6 +1588,22 @@ KVPRESS_SPEC = {
     "knorm":        ("KnormPress", {}, None),
     "expected":     ("ExpectedAttentionPress", {}, None),
     "chunkkv":      ("ChunkKVPress", {}, "SnapKVPress"),
+    # Diagnostic arms. Not policies: the same two presses with one of this
+    # harness's conventions imposed at a time, so that a disagreement between
+    # the two implementations can be attributed to a named knob instead of
+    # reported as unexplained. `_match` is read by make_press, not by kvpress.
+    #
+    #   snapkvmatched     kvpress's SnapKV, ranked the way select_indices()
+    #                     ranks: one score per position after averaging over
+    #                     heads, and the leading SINK positions protected.
+    #   pyramidkvbeta     kvpress's PyramidKV at this harness's layer ramp
+    #                     (beta = 1/PYRAMID_HI) rather than the published 20.
+    #   pyramidkvmatched  both of the above at once, which leaves the policy's
+    #                     own score as the only remaining difference.
+    "snapkvmatched":    ("SnapKVPress", {"_match": True}, None),
+    "pyramidkvbeta":    ("PyramidKVPress", {"beta": PYRAMID_BETA}, None),
+    "pyramidkvmatched": ("PyramidKVPress",
+                         {"beta": PYRAMID_BETA, "_match": True}, None),
 }
 
 # Presses this harness cannot measure, and why. Each was tried and each kept the
@@ -1480,9 +1635,12 @@ KVPRESS_CANNOT = {
 
 # Both implementations smooth the attention scores before ranking them, and both
 # do it the same way: F.avg_pool1d over a sliding kernel, stride 1, padded. They
-# differ in ONE number. kvpress uses kernel_size=5 by default; this harness uses
-# 7 for snapkv and pyramidkv, which is the "pooled with a 7-wide kernel" recorded
-# in the article's policy-parameter table.
+# differ in ONE number. kvpress uses kernel_size=5, which is also the authors'
+# own default (FasterDecoding/SnapKV, snapkv/monkeypatch/snapkv_utils.py:
+# `kernel_size = 5, pooling = 'avgpool'`); this harness uses 7, the "pooled with
+# a 7-wide kernel" recorded in the article's policy-parameter table. Seven is
+# therefore a departure from the published method, not a convention kvpress
+# happens not to share.
 #
 # Two earlier comments here were wrong and are recorded because the second was
 # written while correcting the first. The original said this harness did no
@@ -1494,9 +1652,55 @@ KVPRESS_CANNOT = {
 # removes kvpress's smoothing entirely, moving it from 5 to 1 and so FURTHER from
 # this harness's 7, not onto it. It is a third point on the width axis and does
 # not isolate anything. KVPRESS_KERNEL=7 makes the smoothing identical, leaving
-# nothing in this step to differ, and is the run that would settle it.
+# nothing in this step to differ, which is what the kvpressfixC stage runs it at.
 # -1 leaves kvpress's own default alone.
 KVPRESS_KERNEL = int(os.environ.get("KVPRESS_KERNEL", -1))
+
+
+def _matched_press(base):
+    """`base` with this harness's two selection conventions imposed on it.
+
+    Beyond the score itself, two things separate every kvpress ScorerPress from
+    select_indices() here, and neither belongs to the policy being compared:
+
+      * kvpress ranks and selects per key-value head, so each head keeps its own
+        positions. This harness averages the score over heads and evicts the
+        same positions in every head of a layer, which is the property
+        Section 7.5 gives for leaving Ada-KV and DuoAttention out of the
+        comparison. Averaging the score across heads and broadcasting it back
+        makes every head's top-k the same set, which is that convention.
+      * this harness protects SINK leading positions as well as the recent
+        window; kvpress protects only the window. Four positions in 750 cannot
+        move a score much, but leaving them unmatched leaves an explanation.
+
+    The pad value is taken above the press's own window pad so the sinks and the
+    window are both inside any budget at least SINK + window wide.
+    """
+    class Matched(base):
+        _checked = False
+
+        def score(self, module, hidden_states, keys, values, attentions, kw):
+            s = super().score(module, hidden_states, keys, values, attentions,
+                              kw)
+            s = s.mean(dim=1, keepdim=True).expand_as(s).contiguous()
+            n_sink = min(SINK, s.shape[-1])
+            if n_sink > 0:
+                s[..., :n_sink] = s.max().item() + 1.0
+            if not Matched._checked:
+                Matched._checked = True
+                if s.ndim == 3 and s.shape[1] > 1 and not bool(
+                        (s == s[:, :1]).all()):
+                    raise SystemExit(
+                        "the matched press did not make its score head-uniform; "
+                        "its selection would still be per head and the arm "
+                        "would measure nothing it claims to")
+                print("matched press: score is head-uniform over %d heads, "
+                      "%d sinks pinned" % (s.shape[1], n_sink), flush=True)
+            return s
+
+    Matched.__name__ = "HarnessMatched" + base.__name__
+    Matched.__qualname__ = Matched.__name__
+    return Matched
 
 
 def _shim_pipes():
@@ -1543,9 +1747,12 @@ def make_press(method, ratio):
     cls_name, extra, inner_name = KVPRESS_SPEC[method]
     extra = dict(extra)
     ratio_arg = extra.pop("_ratio_arg", "compression_ratio")
+    match = bool(extra.pop("_match", False))
 
     def build(name, is_inner):
         cls = getattr(kvpress, name)
+        if match and not is_inner:
+            cls = _matched_press(cls)
         try:
             params = inspect.signature(cls).parameters
         except (TypeError, ValueError):
@@ -1565,8 +1772,61 @@ def make_press(method, ratio):
     if inner_name:
         inner = build(inner_name, True)
         cls = getattr(kvpress, cls_name)
-        return cls(press=inner)
-    return build(cls_name, False)
+        press = cls(press=inner)
+    else:
+        press = build(cls_name, False)
+        # A keyword this harness believes it is setting and is not would run the
+        # arm at kvpress's default and report it under this arm's name, which is
+        # the one failure that looks like a result. Check it landed.
+        want = dict(extra)
+        if KVPRESS_KERNEL > 0:
+            want.setdefault("kernel_size", KVPRESS_KERNEL)
+        want.setdefault("window_size", OBS_WINDOW)
+        want.setdefault("compression_ratio", 1.0 - ratio)
+        for k, v in want.items():
+            if not hasattr(press, k):
+                continue
+            got = getattr(press, k)
+            if abs(float(got) - float(v)) > 1e-9:
+                raise SystemExit(
+                    "press %r was built with %s=%r but reports %r; the arm "
+                    "would run at kvpress's default under this harness's name"
+                    % (method, k, v, got))
+        if match and not type(press).__name__.startswith("HarnessMatched"):
+            raise SystemExit(
+                "press %r asked for the matched selection conventions and is a "
+                "plain %s" % (method, type(press).__name__))
+    _log_press(method, press)
+    return press
+
+
+_PRESS_LOGGED = set()
+
+
+def _log_press(method, press):
+    """Print each press's constructed fields once.
+
+    A press takes its parameters from dataclass defaults, so a keyword this
+    harness believes it is setting and in fact is not -- a renamed field, a
+    wrapper that holds the budget somewhere else -- changes nothing and reports
+    nothing. The arms below differ from each other ONLY in these fields, so
+    they are written into the log where a later reader can check them against
+    what the run claims to have measured.
+    """
+    if method in _PRESS_LOGGED:
+        return
+    _PRESS_LOGGED.add(method)
+    fields = {}
+    for obj, prefix in ((press, ""), (getattr(press, "press", None), "inner.")):
+        if obj is None:
+            continue
+        for k in ("compression_ratio", "window_size", "kernel_size", "beta"):
+            if hasattr(obj, k):
+                fields[prefix + k] = getattr(obj, k)
+    print("press %-18s %-28s %s"
+          % (method, type(press).__name__,
+             " ".join("%s=%s" % kv for kv in sorted(fields.items()))),
+          flush=True)
 
 
 def kvpress_prefill(model, ids, press):
@@ -1886,9 +2146,20 @@ def build_model():
         print("device map spans %d distinct devices" % n_layers, flush=True)
     ok = install_ragged_mask_patch(model)
     print("ragged-mask patch installed: %s" % ok, flush=True)
-    if not ok and "pyramidkv" in METHODS:
-        print("  WARNING: patch failed; pyramidkv will error on ragged layers",
-              flush=True)
+    if LEGACY_MASK:
+        print("  LEGACY_MASK=1: reproducing the pre-fix ragged mask ON PURPOSE. "
+              "Rows from this run measure the bug, not the policy.", flush=True)
+    # Every policy whose per-layer kept count can differ. startswith covers the
+    # diagnostic arms pyramidkvbeta and pyramidkvmatched, which leave exactly the
+    # same ragged cache. BUZZ belongs here too and was missed until 2026-11-29:
+    # its segment windows overlap and are clipped at the sink and recent edges,
+    # so the count comes out data-dependent per layer. Everything built on
+    # _topk_with_protected keeps a fixed budget and is uniform by construction.
+    ragged = [m for m in METHODS
+              if m.startswith("pyramidkv") or m.startswith("buzz")]
+    if not ok and ragged:
+        print("  WARNING: patch failed; %s will error on ragged layers"
+              % ", ".join(ragged), flush=True)
     return tok, model
 
 
@@ -1976,6 +2247,12 @@ def main_ruler():
         t0 = time.time()
         if kept is None:
             cache, kept = compress(cache, method, S, ratio, sig)
+            # Record the per-layer spread for this harness's own policies too, not
+            # only the kvpress arm. Without it PyramidKV's raggedness is inferred
+            # from the budget line rather than observed, and the two
+            # implementations cannot be compared layer for layer.
+            _lens = [int(k.shape[2]) for k, _ in cache_layers(cache)]
+            span = (min(_lens), max(_lens))
         # Question and answer prefix are forwarded onto the already compressed cache.
         # Under qhidden no policy saw the question while choosing what to keep.
         cache, first_logits, S_eff = extend_with_text(

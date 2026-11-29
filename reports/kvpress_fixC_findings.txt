@@ -1,0 +1,324 @@
+What the kvpressfixC arms showed, read against the predictions
+==============================================================
+
+Written 2026-11-29, after the 1,300 rows landed. The predictions were fixed in
+reports/kvpress_fixC_predictions.txt on 2026-11-28, before any row was
+downloaded. Rows: results/ruler-llama-8b-4k-kvpress-matched.
+
+SnapKV: attributed, and the matched arm reproduces document by document
+----------------------------------------------------------------------
+Question hidden, this harness scores 57.4:
+
+  kvpress as published, width 5                42.3   -15.1  [-20.5, -10.0]
+  width 1                                      31.8   -25.6  [-31.9, -19.3]
+  width 7, matching this harness               45.5   -11.9  [-17.0,  -7.1]
+  width 7, head-averaged ranking, sinks        57.3    -0.1  [ -0.2,  +0.0]  agrees
+
+Question visible, this harness scores 77.2: 76.3, 73.6, 77.8, 77.1, the last
+agreeing at [-0.2, +0.0].
+
+The matched arm is identical on 129 of 130 documents in each condition, mean
+absolute difference 0.001. That is a reproduction, not an average that happens
+to coincide. This was the second branch of the prediction: the width carries
+part and the ranking granularity the rest. The predicted range for width 7 was
+46 to 48 and the measured value is 45.5, so the prediction was 0.5 to 2.5
+points optimistic.
+
+Worth carrying into the gap paragraph: the matched arm's query-visibility gap
+is 77.1 - 57.3 = 19.8, which is this harness's gap exactly, where kvpress as
+published shows 34.0 and at width 1 shows 41.8. The per-head ranking inflates
+the SIZE of the gap and leaves its sign alone.
+
+PyramidKV: the prediction was wrong, and the cause is not in the policy
+----------------------------------------------------------------------
+Question hidden, this harness scores 52.7:
+
+  kvpress as published, width 5, beta 20        7.7   -45.0
+  width 1, beta 20                              7.8   -44.8
+  width 7, beta 20                              6.9   -45.7
+  width 7, beta 10/3 as here                    2.3   -50.3
+  width 7, beta 10/3, matched ranking           4.3   -48.3
+
+Matching the ramp did not help and did not hurt in a way the ramp explains:
+every configuration sits 45 to 62 points below this harness, in both
+conditions. Document agreement at the end of the ladder is 42 per cent hidden
+and 28 per cent visible, against 99 per cent for SnapKV.
+
+The prediction named the branch this falls into: "neither agrees -> a fourth
+cause exists that reading the code did not find."
+
+What the fourth cause is not
+----------------------------
+  * Not the pooling width. Three widths, no movement.
+  * Not beta. The budgets are identical layer for layer, which was checked
+    directly rather than inferred: at S = 3648, a fifth of the cache, this
+    harness's ramp gives 1241 down to 219 and kvpress's beta = 10/3 gives 1240
+    down to 219, differing by one entry on 12 of 32 layers from rounding, with
+    layer 0 the largest in both.
+  * Not the ranking granularity or the protected sinks. The same matched
+    wrapper closes SnapKV to a tenth of a point.
+  * Not how the ragged cache is built. A tiny Llama on CPU was given the same
+    keep-set two ways, once by truncating each layer after a full prefill, as
+    compress() does, and once by a forward hook during prefill, as kvpress
+    does. Logits, decoded tokens and mask resizes were identical. Shown under
+    eager attention, in float32, on CPU.
+  * Not the transformers version. kvpress pins transformers 5.2.0 where this
+    harness's own 4k runs used a later one, which was a real confound because
+    the kvpress sets and the 52.7 were measured under different libraries. The
+    same toy under 5.2.0 and 5.20.2 gives identical logits and tokens on a
+    ragged cache and on a uniform one.
+
+What it tracks instead
+----------------------
+One property, and only one: whether the per-layer budget is uniform. kvpress's
+PyramidKV at beta = 20 abandons the pyramid below about 3,200 tokens and keeps
+a uniform budget, which happens on 24 of its 130 documents. Splitting on it:
+
+  uniform budget   n = 24   33.3 hidden   58.3 visible
+  real pyramid     n = 106   0.9 hidden   12.0 visible
+
+On the same 24 documents kvpress's SnapKV scores 33.3 and 54.2, and its
+generated text is character-identical to SnapKV's on 24 of 24 hidden and 23 of
+24 visible. That is the right answer: a flat PyramidKV budget is SnapKV's
+budget under SnapKV's scorer, so identical output is what a sound
+implementation should produce. On the 106 ragged documents the identical-output
+count is 0 of 106, and SnapKV scores 48.2 and 83.1 where PyramidKV scores 0.9
+and 12.0.
+
+So inside kvpress, holding the scorer, the width and the ratio fixed, the one
+switch from a uniform per-layer budget to a varying one takes the score from
+matching SnapKV exactly to near zero.
+
+The cause, found 2026-11-29 after the control came back
+-------------------------------------------------------
+It is this harness, not kvpress, and not the policy.
+
+install_ragged_mask_patch() replaces the one causal mask Llama builds for every
+layer with one of this layer's width. It did that by writing zeros of the
+incoming mask's dtype, on the reasoning that an all-zero mask attends
+everywhere. That holds for the additive float mask the eager attention path
+supplies. It is the opposite of the truth for the boolean mask the SDPA path
+supplies, where False means masked: under ATTN_IMPL=sdpa the rebuilt mask told
+every layer shorter than the longest to attend to nothing.
+
+Eight of the 68 build stages set ATTN_IMPL=sdpa; the other 60 leave it at the
+default, eager. A uniform cache never triggers the patch at all, so only a
+ragged policy can be touched.
+
+TWO policies here leave a ragged cache, not one. PyramidKV is the obvious one.
+BUZZ is the other, and it was missed on the first pass: its segment windows
+overlap and are clipped at the sink and recent boundaries, so the kept count
+comes out data-dependent per layer (select_indices, kv_bench.py:1387-1411).
+The released rows show it directly. BUZZ has a fractional mean kept on 6,940 of
+its 7,290 rows, which is only possible if the layers differ in length, while
+every _topk_with_protected policy -- snapkv, h2o, tova, keydiff, streamingllm,
+valueaware -- is integer on every row of all 52 result sets. KIVI is fractional
+too but is not length-ragged: it quantises and keeps every entry.
+
+What saves BUZZ from the severe form is that it never ran under sdpa. The eight
+sdpa stages are kvpress4k, kvpressfixA, kvpressfixB, kvpressfixC, kvpresssmokeC,
+kvpressmore, raggedfix1 and raggedfix2, and none of them includes BUZZ; all 40
+BUZZ stages are eager. So the blinding damage still lands on exactly one cell,
+PyramidKV on the kvpress side, and that part of the pattern holds:
+
+  * SnapKV reproduces to a tenth of a point, both conditions, 129 of 130
+    documents: uniform cache, patch never fires.
+  * kvpress's PyramidKV is character-identical to its own SnapKV on the 24
+    documents where its rule abandons the pyramid: uniform cache, patch never
+    fires.
+  * Every ragged kvpress row collapses whatever beta, width or ranking is set:
+    the layers are blind.
+  * This harness's own ragged PyramidKV did not collapse: eager, where zeros
+    means attend-everywhere across the cached positions. It is not clean
+    either, see below.
+  * Both transformers versions and both ways of building the cache agreed in
+    the toy: all of those were run under eager.
+
+It failed silently three times over. A fully masked row returns zeros rather
+than NaN, so check_finite never fired; the run completed and wrote
+plausible-looking rows; and it struck only one policy under one attention
+implementation, so every other arm of every run agreed and looked like
+corroboration.
+
+The patch now narrows the mask -- am[..., -want:] -- which keeps whatever the
+dtype means and keeps the causal block exact. tests/test_ragged_mask.py holds
+eager and sdpa to the same logits and the same tokens on a ragged cache, and
+fails if the ragged case never reaches the patch.
+
+What this invalidates
+---------------------
+Three buckets, not two. The severity depends on which attention implementation
+the stage ran under, because that is what decides whether zeros meant attend or
+masked.
+
+  INVALID -- sdpa and ragged, the layers were blind
+  * Every RAGGED kvpress PyramidKV row: 7.7 and 19.9 in the article's Table 8,
+    the 12.2 gap, the 7.8/20.2 unpooled rows, and every PyramidKV rung of the
+    ladder in section 1d. Measured through a blinded mask.
+  * The qualifier "ragged" is load-bearing and the earlier draft of this note
+    got it wrong by saying "everywhere". At beta = 20 kvpress abandons the
+    pyramid on 24 of 130 documents per condition and keeps a uniform budget.
+    Those rows never reached the patch and are clean measurements. They are
+    also the rows this note leans on as evidence, so they had better be. The
+    recorded spans agree: 144 uniform against 896 ragged across the PyramidKV
+    rows that carry a span.
+
+  UNQUANTIFIED -- eager and ragged, causality lost over the new tokens
+  * This harness's own PyramidKV, and BUZZ, in all 40 eager stages that run
+    them. Under eager the rebuilt mask was an additive float of zeros, so every
+    cached position stayed attendable and nothing was blinded, but the whole
+    [q, want] tile was zeroed, which erases the lower-triangular block over the
+    q new tokens. The question suffix forwarded by extend_with_text is q > 1,
+    so on every narrowed layer an early question token could see later ones.
+  * The mechanism is confirmed by direct inspection of the mask, not inferred
+    from a score. With LEGACY_MASK=1 restoring the old rebuild, the regression
+    test counts the cells that disagree with the analytic truth c <= past + j:
+    45 of 1300 under eager at q = 10, which is exactly the 45 cells of the
+    strictly upper triangle of a 10-token suffix, and 1255 of 1300 under sdpa,
+    which is exactly the 1255 cells that should have been attendable. The whole
+    bug is in those two numbers, and nothing else in the mask is touched.
+  * These rows are NOT retracted. They are unmeasured. Calling them "mild" was
+    unearned -- the magnitude has never been measured on a real model, and the
+    bias has a direction: the damage is confined to the suffix forwarded after
+    compression, and the hidden condition forwards the whole question where the
+    visible one forwards little more than the answer prefix, so a longer suffix
+    means more lost ordering. That would depress qhidden more than qvisible and
+    so inflate PyramidKV's and BUZZ's query-visibility gap. The suffix lengths
+    have not been measured on the real prompts and the size is unknown.
+
+  UNAFFECTED
+  * SnapKV's rows, and every other policy's: full, snapkv, snapkvmatched, h2o,
+    tova, keydiff, streamingllm, valueaware, chunkkv, knorm, expected. All
+    uniform per layer on every row of all 52 result sets, so the patch never
+    fired. KIVI never changes a cache length at all.
+  * The SnapKV attribution therefore stands as data. Its wording should be
+    tightened: the final rung imposes width 7, head-averaged ranking and pinned
+    sinks together, so it shows that those three jointly reproduce this harness
+    to a tenth of a point. It does not separate the three.
+
+Re-measurement
+--------------
+  raggedfix1  kvpress at its published settings, kernel 5, beta 20, the
+              configuration Table 8 quotes. SnapKV rides along and must come
+              back unchanged at 42.3 and 76.3. QUEUED.
+  raggedfix2  the full five-arm ladder at kernel 7, so section 1d can be
+              rebuilt rung for rung. BUILT, waiting on a GPU slot.
+  raggedfix3  this harness's own full, SnapKV and PyramidKV under eager. full
+              and SnapKV must come back unchanged; PyramidKV decides whether
+              the article's own tables move for that cell. QUEUED.
+
+  CODE VERSION, to be written into provenance when these are installed:
+  raggedfix1 and raggedfix3 were built from 7965605, which narrows the mask but
+  predates both the causal-block repair (7d23cc9) and the resolved-implementation
+  logger. Their PyramidKV rows are still sound, because the repair is a no-op
+  for a descending ramp: layer 0 is the longest, which is the case transformers
+  sizes the shared mask from, so the delivered triangle is already correct on
+  5.2.0. The repair matters only for a cache whose layer 0 is not the longest,
+  which is BUZZ and not PyramidKV. raggedfix2, raggedfix4 and raggedfix4L were
+  built from 946b845 or later and carry both.
+
+  raggedfix4   BUZZ and PyramidKV under eager on the corrected patch, pinned to
+               transformers 5.20.2, which is what the original runs used and
+               which builds a correct mask for a non-monotone cache where 5.2.0
+               does not. BUILT, waiting on a GPU slot.
+  raggedfix4L  the same cell with LEGACY_MASK=1. Its full and snapkv rows must
+               match raggedfix4's exactly or the pair is not a clean A/B; its
+               BUZZ and PyramidKV rows should reproduce the released numbers,
+               which is what confirms the released rows carry the bug and not
+               something else. BUILT, waiting on a GPU slot.
+
+  raggedfix3 does NOT settle BUZZ. It runs full, snapkv and pyramidkv only, and
+  BUZZ is ragged on the same terms as PyramidKV. A fourth stage has to carry it.
+
+What is still open
+------------------
+Two things, and the first is larger than this note first allowed.
+
+1. The size of the eager causal-block leak, for PyramidKV and for BUZZ.
+
+   This is not confined to Section 7.6.12. The eager bucket is every stage that
+   compresses and then forwards a multi-token suffix: RULER qhidden and
+   qvisible, qdecoy, qreuse and qsecondvisible, LooGLE, and the needle
+   qfirst-reuse arm. The needle qlast arms are clean, because no suffix is
+   forwarded there and a q = 1 decode step takes the identical path under the
+   old patch and the new one. Claims that rest on these rows include BUZZ
+   sitting inside the query-agnostic range, the SnapKV-over-PyramidKV ordering,
+   and the PyramidKV reuse cost.
+
+   Scores are a blunt instrument for this: a few points of movement hides
+   inside trial noise. The sharp instrument is deterministic and needs no
+   repeated sampling -- take one compressed cache, forward the same suffix
+   through the old zeros patch and the narrowed one, and compare first-token
+   logits and top-1 agreement document by document. If they agree, the eager
+   rows are clean and nothing moves. If they diverge, the divergence is
+   measured exactly rather than inferred from a score.
+
+   Caution against over-reading one stage: raggedfix3 is a single cell, Llama
+   3.1 8B at 4k on 130 documents. Clearing it clears that cell. It does not
+   clear Qwen, 3B, 8k, 16k or LooGLE.
+
+2. Whether the sdpa prediction holds on the real model.
+
+   The dtype semantics were shown on a 4-layer random Llama on CPU. The link
+   from that toy to 7.7 on Llama 3.1 8B is an inference, and it is a good one:
+   it predicts the 24 uniform documents matching SnapKV character for
+   character, the collapse surviving every change of beta, width and ranking,
+   and SnapKV being untouched. But nothing has yet been rerun with the fix.
+   Until raggedfix1 and raggedfix2 land, this note says "predicts", not
+   "explains".
+
+   One loose end in that prediction. The blinded arms score 2.3 to 7.8 hidden
+   and 12.5 to 20.6 visible, which is not zero. The likely reason is that sdpa
+   passes no mask at all for a q = 1 decode step, so only the multi-token
+   forward was blinded and the decode steps still ran on real keys. That has
+   not been verified under transformers 5.2.0 and is not asserted here.
+
+Neither outcome makes 7.7 a wrong transcription of what kvpress prints. What is
+at issue is what it is a measurement OF.
+
+A second defect, found while re-testing on the pinned library
+--------------------------------------------------------------
+The strengthened test was run against the transformers version the GPU stages
+actually pin, 5.2.0, and it failed -- on the non-monotone layout only.
+
+transformers sizes the one shared causal mask from LAYER 0's cache length, on
+both versions. 5.2.0 then computes the causal offset from the PHYSICAL cache
+length, the maximum over layers. When layer 0 is the longest the two agree.
+When it is not, every column passes the offset test and the triangle over the
+new tokens arrives already flattened. Measured on layers [100,160,60,120] at
+q = 10, under both eager and sdpa:
+
+  transformers 5.2.0    45 of 45 upper-triangular cells attendable   LEAK
+  transformers 5.20.2    0 of 45                                     correct
+
+PyramidKV's ramp puts the largest budget on layer 0, so PyramidKV is correct on
+both versions, and raggedfix1 and raggedfix3 are unaffected. BUZZ is the shape
+that triggers it. Historically BUZZ ran under 5.20.2, where the library mask is
+right, so no released BUZZ row carries this second defect; only the old zeros
+patch touched them. The exposure was forward-looking: a BUZZ re-measurement
+pinned to 5.2.0 would have produced quietly wrong rows for a third time.
+
+Rather than pin a version, the patch now re-imposes the triangle over the last
+q columns and leaves the cached positions as given. It is a no-op when the mask
+is already correct. The test passes on 5.2.0, 5.14.1 and 5.20.2.
+
+Why resizing alone was not enough: it trusts the content of what it is handed.
+That is the same class of assumption as the original bug, which trusted that
+zeros meant attend. Both failures came from believing something about a tensor
+that was true on the path being looked at and false on another.
+
+Corrections to this note, 2026-11-29, after review
+--------------------------------------------------
+  * "PyramidKV is the only policy that leaves a ragged cache" was wrong. BUZZ
+    is ragged too. It never ran under sdpa, so it is in the mild bucket, but it
+    is in 40 eager stages and the note, the kv_bench docstring, the regression
+    test docstring and the launch guard all missed it.
+  * "kvpress's PyramidKV rows, everywhere" over-invalidated: the 24 uniform
+    fallback documents per condition are clean.
+  * The eager damage was called "mild" on no measurement. It is unquantified,
+    and its direction would widen the very gap this article reports.
+  * The decision tree that used to close this note has been deleted. Its
+    "if pyramidkv comes back near 52.7 -> the divergence is localised to
+    kvpress" branch fired, and acting on it would have published the opposite
+    of the truth. The control it rested on was built with the old patch and
+    under eager, so it showed determinism, not correctness.

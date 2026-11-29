@@ -1,0 +1,79 @@
+What the kvpressfixC arms are expected to show, written before the run returned
+===============================================================================
+
+Written 2026-11-28, after the stage was pushed and before any of its rows were
+downloaded, so that the reading of the result is not chosen to fit it. Commit
+b743a2d holds the arms as pushed.
+
+The question
+------------
+Five of the nine policies have a press in kvpress. Three reproduce this
+harness's scores. SnapKV and PyramidKV do not: at a fifth of the cache on
+Llama-3.1-8B at 4,096 tokens, SnapKV scores 57.4 here and 42.3 there with the
+question hidden, and PyramidKV 52.7 against 7.7. Reading both implementations
+against the authors' released code leaves three candidate causes, all of them
+parameters rather than mysteries:
+
+  W  pooling width. Both average attention scores with F.avg_pool1d before
+     ranking. The authors ship 5 (FasterDecoding/SnapKV, snapkv_utils.py) and
+     kvpress follows them; this harness uses 7.
+  B  PyramidKV's layer ramp. The authors parameterise it by beta and ship
+     beta = 20 (Zefan-Cai/KVCache-Factory, pyramidkv_utils.py); this harness
+     ramps 1.7B to 0.3B, which is the same family at beta = 10/3. The rule also
+     falls back to a uniform budget when B/beta drops below the observation
+     window, which happened on 48 of 260 measured rows.
+  H  ranking granularity. kvpress ranks and selects per key-value head; this
+     harness averages the score over heads and evicts the same positions in
+     every head of a layer. It also protects four leading sinks where kvpress
+     protects only the window.
+
+The arms, all at kernel_size = 7
+--------------------------------
+  snapkv             W removed.
+  snapkvmatched      W and H removed.
+  pyramidkv          W removed.
+  pyramidkvbeta      W and B removed.
+  pyramidkvmatched   W, B and H removed.
+
+What each outcome would mean
+----------------------------
+"Agrees" below means the paired cluster bootstrap interval on the difference
+from this harness contains zero, 10,000 replicates, seed 20261111, cluster =
+task, unit = trial, which is the test every other interval in the article uses.
+
+  * snapkv at width 7 agrees with 57.4
+      -> the pooling width alone accounts for the SnapKV disagreement.
+  * snapkv moves toward 57.4 but still differs, and snapkvmatched agrees
+      -> the width accounts for part and the per-head ranking for the rest.
+        Expected on the evidence in hand: widths 1, 5 and 7 gave 31.8 and 42.3
+        so far, which is monotone in the width, and extrapolating puts width 7
+        near 46 to 48 and leaves about ten points for the ranking.
+  * neither agrees
+      -> a fourth cause exists that reading the code did not find, and the
+        disagreement stays open and is reported as open.
+  * pyramidkvbeta lands near 52.7 and 74.7
+      -> the layer ramp accounts for the PyramidKV disagreement, and the 7.7
+        in the article's table is this harness's PyramidKV measured at a
+        steepness it does not use.
+  * pyramidkv at width 7 stays near 7.7
+      -> confirms the width is not what ails PyramidKV, which the width-1 run
+        already suggested.
+  * pyramidkvmatched agrees with 52.7 and 74.7 but pyramidkvbeta does not
+      -> the ranking carries the remainder, as for SnapKV.
+
+What no outcome can show
+------------------------
+None of this makes 7.7 wrong. It is what kvpress's PyramidKV scores at its
+published steepness on these documents, and the published steepness is the
+authors'. What the arms decide is whether the two implementations disagree
+about the method or about two numbers inside it, and the paper reports whichever
+it turns out to be. A matched arm that agrees is evidence the harness implements
+the family correctly; it is not evidence that this harness's choice of beta is
+the better one, and the departure stands in Section 7.2's list either way.
+
+Row-level agreement is reported alongside the macro score, because a macro
+average over thirteen tasks and ten trials is too coarse to call a reproduction:
+two implementations can average the same and agree on no individual document.
+Byte-identical generations are not expected even where the selection matches,
+since kvpress recomputes the window attention from pre-RoPE query states and a
+tie in bfloat16 can fall either way.

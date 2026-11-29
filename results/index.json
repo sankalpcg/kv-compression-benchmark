@@ -7,14 +7,18 @@
   "methods": 10,
   "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
   "nominal_tokens": 16384,
-  "note": "LooGLE long-dependency split, reported in Section 7.6 as a bound on the harness rather than on the policies: the uncompressed model reaches 13.8 token F1 and answers 21 of the 50 documents at exactly zero, so the split cannot measure what compression costs. No table uses it.",
+  "note": "LooGLE long-dependency split, reported in Section 7.6 as a bound on the harness rather than on the policies: the uncompressed model reaches 13.8 token F1 and answers 21 of the 50 documents at exactly zero, so the split cannot measure what compression costs. No table uses it. RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
   "ratios": [
    0.2,
    1.0
   ],
   "rows": 1000,
   "samples": 50,
-  "taskset": "loogle"
+  "taskset": "loogle",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ]
  },
  "loogle-shortdep_qa-16k-n105": {
   "conditions": [
@@ -30,7 +34,12 @@
   ],
   "rows": 2100,
   "samples": 210,
-  "taskset": "loogle"
+  "taskset": "loogle",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "loogle-shortdep_qa-16k-n50": {
   "conditions": [
@@ -46,7 +55,12 @@
   ],
   "rows": 1000,
   "samples": 100,
-  "taskset": "loogle"
+  "taskset": "loogle",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "needle-qwen-3b-8k-qfirst-reuse": {
   "conditions": [
@@ -63,7 +77,12 @@
   ],
   "rows": 570,
   "samples": 30,
-  "taskset": "synthetic"
+  "taskset": "synthetic",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "needle-qwen-3b-8k-qfirst-reuse-rich": {
   "conditions": [
@@ -81,7 +100,12 @@
   ],
   "rows": 570,
   "samples": 30,
-  "taskset": "synthetic"
+  "taskset": "synthetic",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "needle-qwen-3b-8k-qlast": {
   "conditions": [
@@ -99,7 +123,12 @@
   ],
   "rows": 925,
   "samples": 25,
-  "taskset": "synthetic"
+  "taskset": "synthetic",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "needle-qwen-3b-8k-qlast-buzz-rerun": {
   "conditions": [
@@ -108,7 +137,7 @@
   "methods": 2,
   "model": "Qwen/Qwen2.5-3B-Instruct",
   "nominal_tokens": 8192,
-  "note": "BUZZ only. The first implementation kept one token per interval, which fragments multi-token facts; this rerun replaces the BUZZ rows of needle-qwen-3b-8k-qlast.",
+  "note": "BUZZ only. The first implementation kept one token per interval, which fragments multi-token facts; this rerun replaces the BUZZ rows of needle-qwen-3b-8k-qlast. RAGGED-MASK CAVEAT: this set contains buzz rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
   "ratios": [
    0.1,
    0.2,
@@ -118,7 +147,10 @@
   ],
   "rows": 125,
   "samples": 25,
-  "taskset": "synthetic"
+  "taskset": "synthetic",
+  "eager_leak_policies": [
+   "buzz"
+  ]
  },
  "needle-qwen-3b-8k-qlast-rich": {
   "conditions": [
@@ -137,7 +169,12 @@
   ],
   "rows": 925,
   "samples": 25,
-  "taskset": "synthetic"
+  "taskset": "synthetic",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-3b-16k-qhidden": {
   "conditions": [
@@ -152,7 +189,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-3b-16k-qvisible": {
   "conditions": [
@@ -167,7 +209,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-3b-4k-obswin1": {
   "conditions": [
@@ -244,14 +291,17 @@
   "methods": 5,
   "model": "unsloth/Llama-3.2-3B-Instruct",
   "nominal_tokens": 4096,
-  "note": "The query-visibility ablation. An unrelated question of near-identical token length, taken from another sample of the same task, sits where qvisible puts the real one; the real question is forwarded after compression as under qhidden. Pairs against ruler-llama-3b-4k-qhidden and -qvisible, which draw the same samples. `decoy_from` on each row names the sample the decoy came from.",
+  "note": "The query-visibility ablation. An unrelated question of near-identical token length, taken from another sample of the same task, sits where qvisible puts the real one; the real question is forwarded after compression as under qhidden. Pairs against ruler-llama-3b-4k-qhidden and -qvisible, which draw the same samples. `decoy_from` on each row names the sample the decoy came from. RAGGED-MASK CAVEAT: this set contains pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
   "ratios": [
    0.2,
    1.0
   ],
   "rows": 650,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "pyramidkv"
+  ]
  },
  "ruler-llama-3b-4k-qhidden": {
   "conditions": [
@@ -268,7 +318,12 @@
   ],
   "rows": 3640,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-3b-4k-qhidden-b20-n50": {
   "conditions": [
@@ -277,14 +332,18 @@
   "methods": 10,
   "model": "unsloth/Llama-3.2-3B-Instruct",
   "nominal_tokens": 4096,
-  "note": "Fifty-trial replication of the 3B 4k cell. Its qhidden half is the sample behind Table 19, the failure-mode classification, at n=400 per policy over the eight needle tasks.",
+  "note": "Fifty-trial replication of the 3B 4k cell. Its qhidden half is the sample behind Table 19, the failure-mode classification, at n=400 per policy over the eight needle tasks. RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
   "ratios": [
    0.2,
    1.0
   ],
   "rows": 6500,
   "samples": 650,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ]
  },
  "ruler-llama-3b-4k-qvisible": {
   "conditions": [
@@ -301,7 +360,12 @@
   ],
   "rows": 3640,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-3b-4k-qvisible-b20-n50": {
   "conditions": [
@@ -316,7 +380,12 @@
   ],
   "rows": 6500,
   "samples": 650,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-3b-8k-qhidden": {
   "conditions": [
@@ -331,7 +400,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-3b-8k-qvisible": {
   "conditions": [
@@ -346,7 +420,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-8b-16k-qhidden-b10-50": {
   "conditions": [
@@ -362,7 +441,12 @@
   ],
   "rows": 2470,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-8b-16k-qhidden-b20": {
   "conditions": [
@@ -377,7 +461,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-8b-16k-qhidden-kivigroup32": {
   "conditions": [
@@ -410,7 +499,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-8b-32k-qhidden": {
   "conditions": [
@@ -425,7 +519,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-8b-32k-qvisible": {
   "conditions": [
@@ -440,7 +539,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-8b-4k-kvpress": {
   "conditions": [
@@ -450,14 +554,32 @@
   "methods": 6,
   "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
   "nominal_tokens": 4096,
-  "note": "Selection performed by NVIDIA's kvpress rather than by this harness: the press compresses during prefill and everything else -- prompts, decode loop, scorer, dataset order, budget -- is this review's, so a difference in score is a difference in selection. Six policies this review also implements. Reported in Section 7.5 as the reference-implementation check. kvpress run under transformers 5.2.0. Two caveats for anyone reading the rows directly. The kept-fraction field on the PyramidKV rows of this set is the longest layer's length rather than the mean across layers, because the cache is ragged and the accounting was wrong when this ran; the SCORES are unaffected, since what was mis-stated is the budget label and not the cache that served the answer. kvpress was installed unpinned and resolves to 0.5.5.",
+  "note": "INVALID PyramidKV ROWS -- the ragged-mask fault of 2026-11-29. This set ran under ATTN_IMPL=sdpa, where the mask this harness substituted for a ragged cache meant attend-nowhere rather than attend-everywhere, so every layer shorter than the longest attended to nothing. PyramidKV is the only policy here that leaves a ragged cache, so its rows alone are affected and every other policy in this set is sound. The affected rows are not measurements of the policy; they are kept because they are what the instrumented library printed. The 24 documents per condition short enough that beta=20 abandons the pyramid kept a uniform budget and never reached the patch, so those rows are clean. See reports/kvpress_fixC_findings.txt. Selection performed by NVIDIA's kvpress rather than by this harness: the press compresses during prefill and everything else -- prompts, decode loop, scorer, dataset order, budget -- is this review's, so a difference in score is a difference in selection. Six policies this review also implements. Reported in Section 7.5 as the reference-implementation check. kvpress run under transformers 5.2.0. Two caveats for anyone reading the rows directly. The kept-fraction field on the PyramidKV rows of this set is the longest layer's length rather than the mean across layers, because the cache is ragged and the accounting was wrong when this ran; the scores are unaffected BY THAT MIS-LABELLING, since what was mis-stated is the budget label and not the cache that served the answer. They are affected by the mask fault recorded above, which is a separate matter and was found later; do not read this sentence as saying the PyramidKV scores here are sound. kvpress was installed unpinned and resolves to 0.5.5.",
   "ratios": [
    0.2,
    1.0
   ],
   "rows": 1560,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "pyramidkv_rows": "invalid-blinded-mask"
+ },
+ "ruler-llama-8b-4k-kvpress-matched": {
+  "conditions": [
+   "qhidden",
+   "qvisible"
+  ],
+  "methods": 5,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "INVALID PyramidKV ROWS -- the ragged-mask fault of 2026-11-29. This set ran under ATTN_IMPL=sdpa, where the mask this harness substituted for a ragged cache meant attend-nowhere rather than attend-everywhere, so every layer shorter than the longest attended to nothing. PyramidKV is the only policy here that leaves a ragged cache, so its rows alone are affected and every other policy in this set is sound. The affected rows are not measurements of the policy; they are kept because they are what the instrumented library printed. The 24 documents per condition short enough that beta=20 abandons the pyramid kept a uniform budget and never reached the patch, so those rows are clean. See reports/kvpress_fixC_findings.txt. Its SnapKV arms close the attribution: kernel width 5 to 7 recovers 3.2 points (42.3 to 45.5) and the head-averaged ranking with pinned sinks recovers the rest (57.3 against 57.4 here), identical on 129 of 130 documents. Its PyramidKV arms are invalid for the reason above and are being re-measured by raggedfix2. The attribution ladder for the two policies kvpress and this harness disagree on. Five arms, all at kernel_size=7 so the pooling width matches this harness: snapkv; snapkvmatched, which also averages the score over heads and pins four sinks so the ranking granularity matches; pyramidkv at the authors' beta=20; pyramidkvbeta at beta=10/3, which is this harness's ramp; and pyramidkvmatched, which is beta=10/3 and the matched ranking together.",
+  "ratios": [
+   0.2
+  ],
+  "rows": 1300,
+  "samples": 130,
+  "taskset": "ruler",
+  "pyramidkv_rows": "invalid-blinded-mask"
  },
  "ruler-llama-8b-4k-kvpress-more": {
   "conditions": [
@@ -484,13 +606,14 @@
   "methods": 2,
   "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
   "nominal_tokens": 4096,
-  "note": "SnapKV and PyramidKV under kvpress with its attention-score smoothing switched off (kernel_size=1 against a default of 5). It was pushed to test whether smoothing explains why these two policies disagree with this harness while StreamingLLM, TOVA and KeyDiff do not, on the belief that this harness did no smoothing. That belief was wrong twice over: the harness smooths, and both implementations smooth the same way, F.avg_pool1d over a sliding kernel. They differ only in width, kvpress 5 against this harness's 7, the latter recorded in the article's policy-parameter table. Setting the kernel to 1 therefore moves kvpress further from this harness rather than onto it, and the result follows: SnapKV falls from 42.3 to 31.8 with the question hidden, against 57.4 here, and PyramidKV does not move. The set is kept as a third point on the width axis and as the record of a diagnostic designed against a false premise. The run that would settle it is kernel_size=7, which makes the smoothing identical; it has not been made. The query-visibility gap survives here too and is wider, 41.8 points for SnapKV. kvpress 0.5.5, pinned.",
+  "note": "INVALID PyramidKV ROWS -- the ragged-mask fault of 2026-11-29. This set ran under ATTN_IMPL=sdpa, where the mask this harness substituted for a ragged cache meant attend-nowhere rather than attend-everywhere, so every layer shorter than the longest attended to nothing. PyramidKV is the only policy here that leaves a ragged cache, so its rows alone are affected and every other policy in this set is sound. The affected rows are not measurements of the policy; they are kept because they are what the instrumented library printed. The 24 documents per condition short enough that beta=20 abandons the pyramid kept a uniform budget and never reached the patch, so those rows are clean. See reports/kvpress_fixC_findings.txt. SnapKV and PyramidKV under kvpress with its attention-score smoothing switched off (kernel_size=1 against a default of 5). It was pushed to test whether smoothing explains why these two policies disagree with this harness while StreamingLLM, TOVA and KeyDiff do not, on the belief that this harness did no smoothing. That belief was wrong twice over: the harness smooths, and both implementations smooth the same way, F.avg_pool1d over a sliding kernel. They differ only in width, kvpress 5 against this harness's 7, the latter recorded in the article's policy-parameter table. Setting the kernel to 1 therefore moves kvpress further from this harness rather than onto it, and the result follows: SnapKV falls from 42.3 to 31.8 with the question hidden, against 57.4 here, and PyramidKV does not move. The set is kept as a third point on the width axis and as the record of a diagnostic designed against a false premise. The run that would settle it is kernel_size=7, which makes the smoothing identical; it was made as ruler-llama-8b-4k-kvpress-matched, and it moves SnapKV from 42.3 to 45.5, so the width is worth 3.2 points of the 15.1. The query-visibility gap survives here too and is wider, 41.8 points for SnapKV. kvpress 0.5.5, pinned.",
   "ratios": [
    0.2
   ],
   "rows": 520,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "pyramidkv_rows": "invalid-blinded-mask"
  },
  "ruler-llama-8b-4k-kvpress-recheck": {
   "conditions": [
@@ -500,14 +623,15 @@
   "methods": 2,
   "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
   "nominal_tokens": 4096,
-  "note": "PyramidKV under kvpress repeated with the ragged-cache accounting corrected. The first run reported the longest layer's length as the kept fraction, 39.0 per cent, where a ragged cache needs the mean across layers; the mean is 20.00 per cent of the uncompressed cache, so the budget was right all along and only its label was wrong. All 520 rows reproduce the first run exactly -- identical scores and identical generated text, from a third independent session -- so PyramidKV's 7.7 under kvpress is a score at a genuine fifth of the cache and not an artefact of a mis-set budget. kvpress 0.5.5, pinned.",
+  "note": "INVALID PyramidKV ROWS -- the ragged-mask fault of 2026-11-29. This set ran under ATTN_IMPL=sdpa, where the mask this harness substituted for a ragged cache meant attend-nowhere rather than attend-everywhere, so every layer shorter than the longest attended to nothing. PyramidKV is the only policy here that leaves a ragged cache, so its rows alone are affected and every other policy in this set is sound. The affected rows are not measurements of the policy; they are kept because they are what the instrumented library printed. The 24 documents per condition short enough that beta=20 abandons the pyramid kept a uniform budget and never reached the patch, so those rows are clean. See reports/kvpress_fixC_findings.txt. PyramidKV under kvpress repeated with the ragged-cache accounting corrected. The first run reported the longest layer's length as the kept fraction, 39.0 per cent, where a ragged cache needs the mean across layers; the mean is 20.00 per cent of the uncompressed cache, so the budget was right all along and only its label was wrong. All 520 rows reproduce the first run exactly -- identical scores and identical generated text, from a third independent session -- so the budget was never the problem. That reproduction is a statement about determinism and not about correctness: the mask fault is deterministic and repeats exactly, so repeating the run could not have revealed it, and this set reproduces the fault rather than validating the score. kvpress 0.5.5, pinned.",
   "ratios": [
    0.2,
    1.0
   ],
   "rows": 520,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "pyramidkv_rows": "invalid-blinded-mask"
  },
  "ruler-llama-8b-4k-qhidden-kivigroup32": {
   "conditions": [
@@ -534,7 +658,7 @@
   "methods": 7,
   "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
   "nominal_tokens": 4096,
-  "note": "Seven methods. Merge with part2 for the full grid.",
+  "note": "Seven methods. Merge with part2 for the full grid. RAGGED-MASK CAVEAT: this set contains pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
   "ratios": [
    0.1,
    0.2,
@@ -543,7 +667,10 @@
   ],
   "rows": 2470,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "pyramidkv"
+  ]
  },
  "ruler-llama-8b-4k-qhidden-part2": {
   "conditions": [
@@ -552,7 +679,7 @@
   "methods": 3,
   "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
   "nominal_tokens": 4096,
-  "note": "The remaining three methods. Merge with part1.",
+  "note": "The remaining three methods. Merge with part1. RAGGED-MASK CAVEAT: this set contains buzz rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
   "ratios": [
    0.1,
    0.2,
@@ -560,7 +687,10 @@
   ],
   "rows": 1170,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz"
+  ]
  },
  "ruler-llama-8b-4k-qhidden-promptlingua2": {
   "conditions": [
@@ -611,7 +741,12 @@
   ],
   "rows": 3510,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-8b-4k-qvisible-baseline-only": {
   "conditions": [
@@ -628,6 +763,27 @@
   "samples": 130,
   "taskset": "ruler"
  },
+ "ruler-llama-8b-4k-ragged-control": {
+  "conditions": [
+   "qhidden",
+   "qvisible"
+  ],
+  "methods": 3,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "NOT A CLEAN CONTROL, and the reason matters. It was built with the faulty ragged mask still in place and run under eager, so what it demonstrates is determinism and the absence of a library effect, not correctness. Its own PyramidKV rows carry the eager form of the fault, where the cached positions stayed attendable and the causal block over the question was lost; raggedfix3 re-measures them. The control the kvpress attribution run turned out to need. This harness's own full, SnapKV and PyramidKV, its own selection with no kvpress in the loop, on the same 130 documents, pinned to transformers 5.2.0 -- the library kvpress requires, where the 4k runs these policies were first measured on used a later one. It answers two questions the earlier sets could not. First, whether the library explains the PyramidKV disagreement: it does not, because all 650 rows these conditions share with ruler-llama-8b-4k-qhidden-part1 and -qvisible reproduce character for character, the generated text and not only the score, on different hardware. Second, whether this harness's PyramidKV cache is really ragged, which had been read off the budget line and never observed: it is, on all 260 rows, 138 entries at the shortest layer to 1386 at the longest, which is kvpress's own beta=10/3 budget to within one entry of rounding. kept_min and kept_max are recorded on this harness's own path for the first time here. RAGGED-MASK CAVEAT: this set contains pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
+  "ratios": [
+   0.2,
+   1.0
+  ],
+  "rows": 780,
+  "samples": 130,
+  "taskset": "ruler",
+  "pyramidkv_rows": "eager-causal-leak-unquantified",
+  "eager_leak_policies": [
+   "pyramidkv"
+  ]
+ },
  "ruler-llama-8b-4k-reuse": {
   "conditions": [
    "qhidden",
@@ -637,7 +793,7 @@
   "methods": 10,
   "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
   "nominal_tokens": 4096,
-  "note": "The multi-query reuse arm. RULER's multi-key haystacks hide several key-value needles and ask about one, so a second question over the same document exists: qsecondvisible compresses knowing the question it will be asked, qreuse compresses knowing the first and then asks the second, and the two target the same needle at the same budget so their difference is the cost of reuse. qhidden answers the question the sample came with and is a reference level rather than a paired comparator. Section 7.6 reports it; analysis/reuse_ci.py computes it.",
+  "note": "The multi-query reuse arm. RULER's multi-key haystacks hide several key-value needles and ask about one, so a second question over the same document exists: qsecondvisible compresses knowing the question it will be asked, qreuse compresses knowing the first and then asks the second, and the two target the same needle at the same budget so their difference is the cost of reuse. qhidden answers the question the sample came with and is a reference level rather than a paired comparator. Section 7.6 reports it; analysis/reuse_ci.py computes it. RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
   "ratios": [
    0.2,
    1.0
@@ -649,7 +805,11 @@
    "niah_multikey_2",
    "niah_multikey_3"
   ],
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ]
  },
  "ruler-llama-8b-8k-qhidden-b10-50": {
   "conditions": [
@@ -665,7 +825,12 @@
   ],
   "rows": 2470,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-8b-8k-qhidden-b20": {
   "conditions": [
@@ -680,7 +845,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-llama-8b-8k-qhidden-kivigroup32": {
   "conditions": [
@@ -713,7 +883,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-qwen-3b-16k-qhidden": {
   "conditions": [
@@ -728,7 +903,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-qwen-3b-16k-qvisible": {
   "conditions": [
@@ -743,7 +923,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-qwen-3b-4k-qhidden": {
   "conditions": [
@@ -760,7 +945,12 @@
   ],
   "rows": 3640,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-qwen-3b-4k-qvisible": {
   "conditions": [
@@ -777,7 +967,12 @@
   ],
   "rows": 3640,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-qwen-3b-8k-qhidden": {
   "conditions": [
@@ -792,7 +987,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-qwen-3b-8k-qvisible": {
   "conditions": [
@@ -807,7 +1007,12 @@
   ],
   "rows": 1300,
   "samples": 130,
-  "taskset": "ruler"
+  "taskset": "ruler",
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ],
+  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt."
  },
  "ruler-qwen-7b-4k-qhidden": {
   "conditions": [
@@ -816,7 +1021,7 @@
   "methods": 10,
   "model": "Qwen/Qwen2.5-7B-Instruct",
   "nominal_tokens": 4096,
-  "note": "Qwen2.5-7B is a bfloat16 model and the T4 used here has no hardware bfloat16. In float16 its logits go non-finite, argmax returns token 0, and the run completes with a large fraction of rows corrupt. Kept as a record of the failure, not as a measurement.",
+  "note": "Qwen2.5-7B is a bfloat16 model and the T4 used here has no hardware bfloat16. In float16 its logits go non-finite, argmax returns token 0, and the run completes with a large fraction of rows corrupt. Kept as a record of the failure, not as a measurement. RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
   "ratios": [
    0.1,
    0.2,
@@ -826,6 +1031,10 @@
   "rows": 3640,
   "samples": 130,
   "taskset": "ruler",
-  "usable": false
+  "usable": false,
+  "eager_leak_policies": [
+   "buzz",
+   "pyramidkv"
+  ]
  }
 }

@@ -79,11 +79,52 @@ THEIRS = ["ruler-llama-8b-4k-kvpress",
 # replace the measurement being validated.
 THEIRS_NOPOOL = ["ruler-llama-8b-4k-kvpress-nopool"]
 
+# The attribution run. Same presses again, with the three parameters that
+# separate the two implementations removed one at a time. Every arm in it uses
+# kvpress's kernel at width 7, this harness's width, so the smoothing
+# difference is gone from all of them; the arms named "matched" additionally
+# rank the way select_indices() ranks, and the "beta" arms use this harness's
+# layer ramp. Kept apart from THEIRS for the same reason the unpooled set is:
+# its snapkv and pyramidkv rows are a DIFFERENT configuration of the same
+# press, and folding them in would overwrite the measurement under test.
+THEIRS_MATCHED = ["ruler-llama-8b-4k-kvpress-matched"]
+
+# This harness's own selection, run on the library kvpress pins. Not another
+# implementation: the same select_indices() as OURS, on the same documents,
+# with transformers held at kvpress's version and the per-layer cache lengths
+# recorded. It is the control that separates a disagreement about the policy
+# from a disagreement about the library, and section 1e reads it.
+CONTROL = ["ruler-llama-8b-4k-ragged-control"]
+
+# Each rung removes one more difference between the two implementations. The
+# order is fixed here, before the rows exist, and reports/kvpress_fixC_
+# predictions.txt says what each outcome was taken to mean.
+LADDER = {
+    "snapkv": [
+        ("kvpress", "snapkv", "kvpress as published, width 5"),
+        ("kvpress-k1", "snapkv", "width 1"),
+        ("kvpress-k7", "snapkv", "width 7, matching this harness"),
+        ("kvpress-k7", "snapkvmatched",
+         "width 7, ranked over head-averaged scores, sinks protected"),
+    ],
+    "pyramidkv": [
+        ("kvpress", "pyramidkv", "kvpress as published, width 5, beta 20"),
+        ("kvpress-k1", "pyramidkv", "width 1, beta 20"),
+        ("kvpress-k7", "pyramidkv", "width 7, beta 20"),
+        ("kvpress-k7", "pyramidkvbeta", "width 7, beta 10/3 as here"),
+        ("kvpress-k7", "pyramidkvmatched",
+         "width 7, beta 10/3, ranked over head-averaged scores, sinks"),
+    ],
+}
+
 NICE = {"full": "Full cache", "streamingllm": "StreamingLLM", "h2o": "H2O",
         "snapkv": "SnapKV", "pyramidkv": "PyramidKV", "tova": "TOVA",
         "keydiff": "KeyDiff", "valueaware": "Value-aware", "buzz": "BUZZ",
         "kivi": "KIVI (ungrouped)", "chunkkv": "ChunkKV", "knorm": "Knorm",
-        "expected": "ExpectedAttention"}
+        "expected": "ExpectedAttention",
+        "snapkvmatched": "SnapKV (matched)",
+        "pyramidkvbeta": "PyramidKV (beta 10/3)",
+        "pyramidkvmatched": "PyramidKV (matched)"}
 
 # The order the article's tables use, so a reader can lay the two side by side.
 SHARED = ["full", "streamingllm", "snapkv", "pyramidkv", "tova", "keydiff"]
@@ -125,6 +166,68 @@ LEVEL_NAME = {0: "no keep-or-drop rule", 1: "query-agnostic",
               2: "query-influenced"}
 
 
+# ---------------------------------------------------------------------------
+# Row status after the ragged-mask bug of 2026-11-29.
+#
+# install_ragged_mask_patch() used to rebuild the shared causal mask as zeros of
+# the incoming dtype. Zero means "attend" to the additive float mask eager
+# supplies and "do not attend" to the boolean mask sdpa supplies. Two policies
+# here leave a ragged cache and so reach that code at all: PyramidKV, and BUZZ.
+#
+#   BLINDED       sdpa and ragged. Every narrowed layer attended to nothing.
+#                 Only the kvpress sets run sdpa, and none of them runs BUZZ,
+#                 so this is exactly the ragged PyramidKV rows on kvpress sets.
+#                 These are not measurements of the policy and this script
+#                 refuses to report them as such.
+#   EAGER_LEAK    eager and ragged. The cached positions stayed attendable, but
+#                 the causal block over the question suffix was erased, so an
+#                 early question token could see later ones. This harness's own
+#                 PyramidKV and BUZZ rows. Unquantified, NOT retracted.
+#   CLEAN         everything else. A uniform cache never reaches the patch.
+#
+# The qualifier "ragged" matters. At beta = 20 kvpress abandons the pyramid on
+# the shorter documents and keeps a uniform budget; those rows never reached the
+# patch and are sound.
+SDPA_SETS = {"ruler-llama-8b-4k-kvpress",
+             "ruler-llama-8b-4k-kvpress-more",
+             "ruler-llama-8b-4k-kvpress-recheck",
+             "ruler-llama-8b-4k-kvpress-nopool",
+             "ruler-llama-8b-4k-kvpress-matched"}
+RAGGED_POLICIES = ("pyramidkv", "buzz")
+
+
+def is_ragged(r):
+    """Did this row leave layers of differing length?
+
+    Prefer the recorded span. Where it is absent, a fractional mean kept is
+    proof on its own: the mean of equal integers is an integer.
+    """
+    lo, hi = r.get("kept_min", -1), r.get("kept_max", -1)
+    if lo not in (None, -1) and hi not in (None, -1):
+        return lo != hi
+    # No span recorded. A fractional mean proves raggedness, because the mean of
+    # equal integers is an integer. An integer proves NOTHING here: the earliest
+    # sets reported kept as the longest layer's length rather than the mean over
+    # layers, so a ragged cache shows up as a round number. The original kvpress
+    # set reports 1423 where the same run re-accounted reports 729.62. Returning
+    # False on that would quietly certify Table 8's own rows as sound.
+    k = r.get("kept")
+    if k is not None and float(k) != int(float(k)):
+        return True
+    return None
+
+
+def row_status(r):
+    if not str(r.get("method", "")).startswith(RAGGED_POLICIES):
+        return "CLEAN"
+    ragged = is_ragged(r)
+    # Unknown raggedness is treated as affected. Being wrong in that direction
+    # costs a row that was probably fine; the other direction costs a claim.
+    if r.get("_set") in SDPA_SETS:
+        return "CLEAN" if ragged is False else "BLINDED"
+    return "CLEAN" if ragged is False else "EAGER_LEAK"
+
+
 def refuse_unusable(stems):
     idx = json.loads(io.open(os.path.join(RESULTS, "index.json"),
                              encoding="utf-8").read())
@@ -140,32 +243,75 @@ def load(stems):
         p = os.path.join(RESULTS, s, "results.jsonl")
         if not os.path.exists(p):
             raise SystemExit("missing result set: %s" % s)
-        rows += [json.loads(l) for l in io.open(p, encoding="utf-8")
-                 if l.strip()]
+        for l in io.open(p, encoding="utf-8"):
+            if not l.strip():
+                continue
+            r = json.loads(l)
+            r["_set"] = s
+            r["_status"] = row_status(r)
+            rows.append(r)
     return rows
 
 
 def main(argv):
     out = sys.stdout
-    refuse_unusable(OURS + THEIRS)
+    refuse_unusable(OURS + THEIRS + THEIRS_NOPOOL + THEIRS_MATCHED + CONTROL)
 
     ours, theirs = load(OURS), load(THEIRS)
     nopool = load(THEIRS_NOPOOL)
+    matched = load(THEIRS_MATCHED)
+
+    # Say the status of the rows before reporting a single number from them.
+    # A reader who stops after the first screen should already know which rows
+    # in this report are measurements and which are not.
+    counts = collections.Counter(
+        r["_status"] for r in ours + theirs + nopool + matched)
+    out.write("ROW STATUS AFTER THE RAGGED-MASK BUG (2026-11-29)\n")
+    out.write("=" * 70 + "\n")
+    out.write("  BLINDED     %5d rows  sdpa + ragged cache: every narrowed "
+              "layer attended\n              to nothing. NOT a measurement of "
+              "the policy.\n" % counts["BLINDED"])
+    out.write("  EAGER_LEAK  %5d rows  eager + ragged cache: cached positions "
+              "fine, causal\n              block over the question suffix "
+              "erased. Unquantified.\n" % counts["EAGER_LEAK"])
+    out.write("  CLEAN       %5d rows  uniform cache, so the patch never "
+              "fired.\n" % counts["CLEAN"])
+    blinded_by = collections.Counter(
+        (r["_set"], r["method"]) for r in ours + theirs + nopool + matched
+        if r["_status"] == "BLINDED")
+    for (s, m), n in sorted(blinded_by.items()):
+        out.write("              blinded: %-38s %-18s %4d\n" % (s, m, n))
+    out.write("\nEvery PyramidKV figure drawn from a kvpress set below is "
+              "marked (blinded) and is\nexcluded from every count. It is "
+              "printed so the record is complete, not because\nit measures the "
+              "policy.\n\n")
+
+    # Which (implementation, policy) cells rest on blinded rows. Counting these
+    # anywhere would be counting the mask rather than the policy, so the tallies
+    # below drop them and say so instead of quietly including them.
+    blinded_cells = set()
+    for _impl, _rows in (("ours", ours), ("kvpress", theirs),
+                         ("kvpress-k1", nopool), ("kvpress-k7", matched)):
+        for _r in _rows:
+            if _r["_status"] == "BLINDED":
+                blinded_cells.add((_impl, _r["method"]))
 
     # One grid per (implementation, condition, method): tasks x trials. Built
-    # over the task and trial labels the two runs share, so a cell is only
-    # compared where both ran the same document.
+    # over the task and trial labels the runs share, so a cell is only compared
+    # where every arm ran the same document.
     tasks = sorted({r["task"] for r in ours} & {r["task"] for r in theirs}
-                   & {r["task"] for r in nopool})
+                   & {r["task"] for r in nopool}
+                   & {r["task"] for r in matched})
     trials = sorted({r["trial"] for r in ours} & {r["trial"] for r in theirs}
-                    & {r["trial"] for r in nopool})
+                    & {r["trial"] for r in nopool}
+                    & {r["trial"] for r in matched})
     tix = {t: i for i, t in enumerate(tasks)}
     nix = {n: i for i, n in enumerate(trials)}
     nT, nN = len(tasks), len(trials)
 
     grid = collections.defaultdict(lambda: np.full((nT, nN), np.nan, np.float32))
     for impl, rows in (("ours", ours), ("kvpress", theirs),
-                       ("kvpress-k1", nopool)):
+                       ("kvpress-k1", nopool), ("kvpress-k7", matched)):
         for r in rows:
             if r["task"] not in tix or r["trial"] not in nix:
                 continue
@@ -241,7 +387,9 @@ def main(argv):
     out.write("%-18s %7s %7s %7s %7s %7s %7s\n"
               % ("policy", "ours", "theirs", "diff", "ours", "theirs", "diff"))
     for m in SHARED:
-        out.write("%-18s" % NICE[m])
+        out.write("%-18s" % (NICE[m] + (" (blinded)"
+                                        if ("kvpress", m) in blinded_cells
+                                        else "")))
         for cond in ("qhidden", "qvisible"):
             o, t = val("ours", cond, m), val("kvpress", cond, m)
             d = diff(("kvpress", cond, m), ("ours", cond, m))
@@ -264,21 +412,31 @@ def main(argv):
             if not d:
                 continue
             sep = (d[1] > 0 or d[2] < 0)
-            agree[m].append(not sep)
+            blind = ("kvpress", m) in blinded_cells
+            if not blind:
+                agree[m].append(not sep)
             out.write("  %-18s %+6.1f [%+6.1f, %+6.1f]  p=%.4f  %s\n"
                       % (NICE[m], d[0], d[1], d[2], d[3],
-                         "differs" if sep else "agrees"))
+                         "BLINDED, not classified" if blind
+                         else "differs" if sep else "agrees"))
 
-    both = [m for m in SHARED if m != "full" and all(agree[m])]
-    neither = [m for m in SHARED if m != "full" and not any(agree[m])]
-    mixed = [m for m in SHARED if m != "full"
-             and m not in both and m not in neither]
+    # A policy whose kvpress rows are blinded is neither reproduced nor
+    # diverging: nothing about the policy was measured, so it is named apart
+    # rather than counted on either side.
+    classifiable = [m for m in SHARED if m != "full" and agree[m]]
+    unmeasured = [m for m in SHARED if m != "full" and not agree[m]]
+    both = [m for m in classifiable if all(agree[m])]
+    neither = [m for m in classifiable if not any(agree[m])]
+    mixed = [m for m in classifiable
+             if m not in both and m not in neither]
     out.write("\nreproduced in both conditions: %s\n"
               % (", ".join(NICE[m] for m in both) or "none"))
     out.write("diverges in both conditions:   %s\n"
               % (", ".join(NICE[m] for m in neither) or "none"))
     out.write("diverges in one only:          %s\n"
               % (", ".join(NICE[m] for m in mixed) or "none"))
+    out.write("NOT MEASURED (blinded rows):   %s\n"
+              % (", ".join(NICE[m] for m in unmeasured) or "none"))
 
     # 1b. the pooling test
     out.write("\n" + "=" * 78 + "\n")
@@ -288,12 +446,14 @@ def main(argv):
               "them, and both do it\n# the same way: F.avg_pool1d over a "
               "sliding kernel. They differ in ONE number --\n# kvpress uses a "
               "width of 5, this harness 7, which the article's "
-              "policy-parameter\n# table records. The run below sets kvpress's "
-              "kernel to ONE, removing its smoothing\n# altogether, which makes "
-              "it NARROWER than this harness rather than equal to it.\n# It is "
-              "a third point on the width axis and not the matched comparison; "
-              "the matched\n# one is kernel_size=7, which makes the smoothing "
-              "identical and has not been run.\n\n")
+              "policy-parameter\n# table records, and 5 is also the default in "
+              "the authors' own code, so 7 is a\n# departure rather than a "
+              "convention kvpress happens not to share. The run below\n# sets "
+              "kvpress's kernel to ONE, removing its smoothing altogether, "
+              "which makes it\n# NARROWER than this harness rather than equal "
+              "to it. It is a third point on the\n# width axis and not the "
+              "matched comparison; the matched one is kernel_size=7,\n# which "
+              "section 1d reports.\n\n")
     out.write("%-12s %-10s %8s %8s %8s %10s %10s\n"
               % ("policy", "condition", "ours", "kvpress", "k=1",
                  "pooled gap", "k=1 gap"))
@@ -324,10 +484,246 @@ def main(argv):
               "FURTHER from this harness's\n7, and SnapKV moves further from "
               "this harness in step. That is what a monotone\neffect of kernel "
               "width would look like, so this run does not rule the smoothing "
-              "out\nand is if anything weak evidence for it. The run that would "
-              "settle it is kvpress at\nkernel_size=7: since both sides already "
-              "average, matching the width makes the\nsmoothing identical "
-              "rather than merely closer. It has not been run.\n")
+              "out\nand is if anything weak evidence for it. The run that "
+              "settles it is kvpress at\nkernel_size=7, where the smoothing "
+              "becomes identical rather than merely closer,\nand section 1d "
+              "reports it alongside the other two differences.\n")
+
+    # 1c. the layer ramp, and the budget kvpress's PyramidKV actually ran at
+    #
+    # This section needs no new run. Every row already records the shortest and
+    # the longest layer of the cache it was scored on, and for PyramidKV those
+    # two numbers say which branch of kvpress's budget rule fired.
+    out.write("\n" + "=" * 78 + "\n")
+    out.write("1c. WHAT BUDGET DID kvpress's PyramidKV ACTUALLY RUN AT?\n")
+    out.write("=" * 78 + "\n")
+    out.write(
+        "# PyramidKV is a family of ramps parameterised by one number. The\n"
+        "# authors' code (Zefan-Cai/KVCache-Factory, pyramidkv_utils.py) sets\n"
+        "# beta = 20, which gives the last layer B/beta entries and the first\n"
+        "# 2B - B/beta, where B is the uniform budget. This harness ramps from\n"
+        "# 1.7B down to 0.3B, which is the same family at beta = 1/0.3 = 10/3.\n"
+        "# The two agree layer for layer, so the departure is one number.\n"
+        "#\n"
+        "# The rule also has a floor: it needs B/beta >= the observation window\n"
+        "# or it abandons the pyramid and keeps a uniform SnapKV budget. At\n"
+        "# beta = 20 and a window of 32 that floor is a prompt of about 3,200\n"
+        "# tokens, which some RULER tasks are shorter than. Where the shortest\n"
+        "# and longest layer are equal, the pyramid did not run at all.\n\n")
+    # Only the sets that record the shortest and longest layer can answer this.
+    # The first kvpress pass predates that field; its PyramidKV rows are the
+    # ones the recheck set reproduces exactly, so nothing is lost by reading the
+    # recheck instead, and the count of skipped rows is printed rather than
+    # assumed.
+    ramp = collections.defaultdict(list)
+    skipped = 0
+    for r in theirs:
+        if not r["method"].startswith("pyramidkv"):
+            continue
+        if abs(r["ratio"] - RATIO) > 1e-9:
+            continue
+        if "kept_min" not in r:
+            skipped += 1
+            continue
+        ramp[(r["method"], r["condition"])].append(r)
+    if skipped:
+        out.write("# %d PyramidKV rows predate the per-layer length field and "
+                  "are read from the\n# recheck set instead, which reproduces "
+                  "them score for score.\n\n" % skipped)
+    out.write("%-16s %-10s %6s %7s %9s %9s %8s\n"
+              % ("arm", "condition", "rows", "uniform", "seq_len<", "seq_len>=",
+                 "score"))
+    for key in sorted(ramp):
+        v = ramp[key]
+        flat = [x for x in v if x["kept_min"] == x["kept_max"]]
+        ramped = [x for x in v if x["kept_min"] != x["kept_max"]]
+        out.write("%-16s %-10s %6d %7d %9s %9s %8.1f\n"
+                  % (key[0], key[1][1:], len(v), len(flat),
+                     max((x["seq_len"] for x in flat), default="--"),
+                     min((x["seq_len"] for x in ramped), default="--"),
+                     100.0 * sum(x["score"] for x in v) / len(v)))
+    out.write("\n# The reported figure is therefore a blend of two budgets. "
+              "Split by which one\n# ran:\n")
+    for key in sorted(ramp):
+        v = ramp[key]
+        for label, sub in (("uniform (floor hit)",
+                            [x for x in v if x["kept_min"] == x["kept_max"]]),
+                           ("pyramid at beta=20",
+                            [x for x in v if x["kept_min"] != x["kept_max"]])):
+            if not sub:
+                continue
+            out.write("  %-16s %-10s %-20s n=%3d  score %5.1f\n"
+                      % (key[0], key[1][1:], label, len(sub),
+                         100.0 * sum(x["score"] for x in sub) / len(sub)))
+    out.write("\n# The split itself is sound and the reading of it has changed. "
+              "The rows where\n# the published ramp really ran are the ones that "
+              "collapse, and the ones where\n# it did not run are the ones that "
+              "behave. What the split tracks is not how\n# steep the ramp is but "
+              "whether there is a ramp at all -- and the reason is\n# now known. "
+              "A ramp means a cache of differing length per layer, a uniform\n"
+              "# budget means a cache of one length, and only the first reaches "
+              "the mask this\n# harness substituted for a ragged cache. Under "
+              "sdpa that mask meant\n# attend-nowhere. So the dividing line is "
+              "this harness's mask and not kvpress's\n# ramp, and the 24 uniform "
+              "documents behave because they never reached it.\n")
+
+    # 1d. the attribution ladder
+    out.write("\n" + "=" * 78 + "\n")
+    out.write("1d. WHAT IS EACH DIFFERENCE WORTH?\n")
+    out.write("=" * 78 + "\n")
+    out.write(
+        "# Three things separate kvpress's selection from select_indices(), "
+        "and all three\n# are parameters rather than disagreements about the "
+        "method: the pooling width\n# (5 against 7), PyramidKV's layer ramp "
+        "(beta 20 against 10/3), and the ranking\n# granularity (per "
+        "key-value head against one ranking per layer over scores\n# averaged "
+        "across heads, plus four protected sinks). Each rung below removes "
+        "one\n# more of them. The last rung leaves the policy's own score as "
+        "the only thing\n# that differs, so a disagreement surviving it is a "
+        "disagreement about the score.\n#\n"
+        "# 'agrees' means the paired interval on the difference from this "
+        "harness contains\n# zero. reports/kvpress_fixC_predictions.txt fixed "
+        "that reading before the rows\n# existed.\n")
+    for m in ("snapkv", "pyramidkv"):
+        for cond in ("qhidden", "qvisible"):
+            o = val("ours", cond, m)
+            if o is None:
+                continue
+            out.write("\n  %s, question %s -- this harness scores %.1f\n"
+                      % (NICE[m], cond[1:], o))
+            out.write("  %-58s %7s %9s %21s %s\n"
+                      % ("configuration", "score", "vs ours", "95% interval",
+                         ""))
+            for impl, arm, label in LADDER[m]:
+                v = val(impl, cond, arm)
+                d = diff((impl, cond, arm), ("ours", cond, m))
+                if v is None or d is None:
+                    out.write("  %-58s %7s\n" % (label, "--"))
+                    continue
+                sep = (d[1] > 0 or d[2] < 0)
+                out.write("  %-58s %7.1f %9.1f   [%+6.1f, %+6.1f]  %s\n"
+                          % (label, v, d[0], d[1], d[2],
+                             "differs" if sep else "AGREES"))
+
+    # Agreement on the macro score is necessary and not sufficient: two
+    # implementations can average alike over 13 tasks and 10 trials and agree
+    # on no single document. The fully matched arm is therefore also compared
+    # document by document.
+    out.write("\n# Agreement document by document, not only on the average. "
+              "Each cell is one\n# task and one trial, scored 0 or 1 on the "
+              "needle tasks and a partial score on\n# the rest, so 'same' "
+              "means the two implementations scored that document alike.\n")
+    for m, arm in (("snapkv", "snapkvmatched"),
+                   ("pyramidkv", "pyramidkvmatched")):
+        for cond in ("qhidden", "qvisible"):
+            a, b = ("ours", cond, m), ("kvpress-k7", cond, arm)
+            if a not in cidx or b not in cidx:
+                continue
+            x, y = arr[cidx[a]], arr[cidx[b]]
+            same = int((np.abs(x - y) < 1e-9).sum())
+            out.write("  %-22s %-8s %3d of %3d cells identical (%.0f%%), "
+                      "mean |difference| %.3f\n"
+                      % (NICE[m] + " matched", cond[1:], same, x.size,
+                         100.0 * same / x.size, float(np.abs(x - y).mean())))
+    out.write("# Byte-identical generation is not expected even where the "
+              "selection matches:\n# kvpress recomputes the window attention "
+              "from pre-RoPE query states, and a tie\n# in bfloat16 can fall "
+              "either way.\n")
+
+    # 1e. the control that separates the policy from the implementation
+    out.write("\n" + "=" * 78 + "\n")
+    out.write("1e. IS THE PYRAMIDKV DISAGREEMENT ABOUT THE POLICY OR ABOUT "
+              "THE CACHE?\n")
+    out.write("=" * 78 + "\n")
+    out.write(
+        "# READ THIS SECTION AS A RECORD OF HOW THE CAUSE WAS FOUND, NOT AS A\n"
+        "# CONTROL. It was built to test a hypothesis that turned out to be\n"
+        "# wrong: that kvpress's pinned transformers 5.2.0 explained PyramidKV's\n"
+        "# collapse, a ragged cache being what PyramidKV alone was then thought\n"
+        "# to produce. The reasoning was sound and the conclusion was not, and\n"
+        "# the flaw is instructive. This control was built WITHOUT setting\n"
+        "# ATTN_IMPL, so it ran under eager while every kvpress arm ran under\n"
+        "# sdpa, and the attention implementation was the one variable that\n"
+        "# mattered. It therefore shows that the LIBRARY is not the cause, which\n"
+        "# is true and useful, and it cannot show that the policy is, which is\n"
+        "# what it was read as saying. Its own PyramidKV rows carry the eager\n"
+        "# form of the same mask fault. The reproduction below is a statement\n"
+        "# about determinism across hardware and libraries and not about\n"
+        "# correctness.\n")
+    ctrl = load(CONTROL)
+
+    def ckey(r):
+        # The ratio belongs in the key. OURS spans the whole budget sweep, so
+        # without it a 0.1 row silently overwrites the 0.2 row being compared
+        # and the reproduction reads as 65 per cent when it is total.
+        return (r["condition"], r["method"], round(r["ratio"], 4),
+                r["task"], r["trial"])
+
+    pub = {ckey(r): r for r in ours
+           if r["method"] in ("full", "snapkv", "pyramidkv")}
+    agg = collections.defaultdict(lambda: [0, 0, 0])
+    for r in ctrl:
+        k = ckey(r)
+        if k not in pub:
+            continue
+        g = agg[(r["method"], r["condition"])]
+        g[0] += 1
+        g[1] += abs(pub[k]["score"] - r["score"]) < 1e-9
+        g[2] += pub[k].get("output") == r.get("output")
+    out.write("\n# Does it reproduce the rows this article already reports?\n")
+    out.write("  %-11s %-9s %5s %15s %15s\n"
+              % ("method", "condition", "rows", "same score", "same text"))
+    for k in sorted(agg):
+        n, s, t = agg[k]
+        out.write("  %-11s %-9s %5d %9d (%3.0f%%) %9d (%3.0f%%)\n"
+                  % (NICE.get(k[0], k[0]), k[1][1:], n, s, 100.0 * s / n,
+                     t, 100.0 * t / n))
+    out.write("# Same text, not merely the same score, and on different "
+              "hardware. The library\n# is not what separates the two "
+              "implementations.\n")
+
+    out.write("\n# Is this harness's own PyramidKV cache ragged? Until this run "
+              "its per-layer\n# lengths were never recorded, so its raggedness "
+              "was read off the budget line\n# rather than observed.\n")
+    spans = collections.defaultdict(list)
+    for r in ctrl:
+        if r.get("kept_min", -1) > 0:
+            spans[r["method"]].append((r["kept_min"], r["kept_max"]))
+    for m in ("snapkv", "pyramidkv"):
+        v = spans.get(m)
+        if not v:
+            continue
+        rag = sum(1 for a, b in v if a != b)
+        out.write("  %-11s %3d rows, %3d ragged, shortest layer %d-%d, "
+                  "longest %d-%d\n"
+                  % (NICE.get(m, m), len(v), rag, min(a for a, _ in v),
+                     max(a for a, _ in v), min(b for _, b in v),
+                     max(b for _, b in v)))
+    tv = [(r["kept_min"], r["kept_max"]) for r in matched
+          if r["method"] == "pyramidkvbeta" and r.get("kept_min", -1) > 0]
+    if tv:
+        out.write("  %-11s %3d rows, %3d ragged, shortest layer %d-%d, "
+                  "longest %d-%d\n"
+                  % ("kvpress b10/3", len(tv),
+                     sum(1 for a, b in tv if a != b), min(a for a, _ in tv),
+                     max(a for a, _ in tv), min(b for _, b in tv),
+                     max(b for _, b in tv)))
+    out.write("# The two ragged caches are the same cache, to within the "
+              "rounding of one entry.\n")
+
+    out.write(
+        "\n# The ladder above was built to find which POLICY parameter explained\n"
+        "# the disagreement, and the answer is that none of them does, because\n"
+        "# the disagreement was not about the policy. Every rung of it ran under\n"
+        "# sdpa on a ragged cache, so every rung is blinded and the rungs are\n"
+        "# kept here only as the record of a diagnostic built on a wrong premise.\n"
+        "# The pooling width, the ramp and the ranking were each matched in turn\n"
+        "# and the score stayed near zero throughout, which is what a blinded\n"
+        "# mask predicts and no policy parameter does. Its one real finding is\n"
+        "# the SnapKV ladder, which is uniform at every rung and therefore sound:\n"
+        "# width 5 to 7 is worth 3.2 points and the head-averaged ranking with\n"
+        "# pinned sinks is worth the remaining 11.8. raggedfix2 rebuilds the\n"
+        "# PyramidKV rungs on a corrected mask.\n")
 
     # 2. the gap
     out.write("\n" + "=" * 78 + "\n")
@@ -347,8 +743,12 @@ def main(argv):
         row = "%-18s %-17s" % (NICE[m], LEVEL_NAME[LEVEL[m]])
         for impl in ("ours", "kvpress", "kvpress-k1"):
             d = diff((impl, "qvisible", m), (impl, "qhidden", m))
-            row += ("  %+6.1f [%+6.1f, %+6.1f]" % (d[0], d[1], d[2])) if d \
-                else "  %24s" % "not implemented"
+            if d and (impl, m) in blinded_cells:
+                row += "  %24s" % "BLINDED"
+            elif d:
+                row += "  %+6.1f [%+6.1f, %+6.1f]" % (d[0], d[1], d[2])
+            else:
+                row += "  %24s" % "not implemented"
         out.write(row + "\n")
     d = diff(("kvpress", "qvisible", "full"), ("kvpress", "qhidden", "full"))
     out.write("%-18s %-17s  %+6.1f [%+6.1f, %+6.1f]   (control: reordering "
@@ -356,7 +756,7 @@ def main(argv):
 
     out.write("\n# Sign agreement across implementations, for the policies "
               "both have:\n")
-    flips = 0
+    flips = compared = 0
     for m in SHARED:
         if m == "full":
             continue
@@ -364,11 +764,16 @@ def main(argv):
         b = diff(("kvpress", "qvisible", m), ("kvpress", "qhidden", m))
         if not (a and b):
             continue
+        if ("kvpress", m) in blinded_cells:
+            out.write("%-18s ours %+6.1f, kvpress BLINDED  not compared\n"
+                      % (NICE[m], a[0]))
+            continue
         same = (a[0] >= 0) == (b[0] >= 0)
         flips += not same
+        compared += 1
         out.write("%-18s ours %+6.1f, kvpress %+6.1f  %s\n"
                   % (NICE[m], a[0], b[0], "same sign" if same else "SIGN FLIP"))
-    out.write("sign flips: %d of %d\n" % (flips, len(SHARED) - 1))
+    out.write("sign flips: %d of %d compared\n" % (flips, compared))
 
     # 3. extension
     out.write("\n" + "=" * 78 + "\n")
@@ -395,7 +800,7 @@ def main(argv):
               "been chosen to fit the number beside it. The two marked + were\n"
               "# assigned after these runs, from the rule each applies and not "
               "from its result.\n")
-    sortable = []
+    sortable, withdrawn = [], []
     for m in SHARED + OURS_ONLY + THEIRS_ONLY:
         if m == "full":
             continue
@@ -406,8 +811,16 @@ def main(argv):
         # between the two sides.
         for impl in ("ours", "kvpress"):
             d = diff((impl, "qvisible", m), (impl, "qhidden", m))
-            if d:
-                sortable.append((d[0], m, impl, d))
+            if not d:
+                continue
+            if (impl, m) in blinded_cells:
+                withdrawn.append((d[0], m, impl, d))
+                continue
+            sortable.append((d[0], m, impl, d))
+    for g, m, impl, d in sorted(withdrawn):
+        out.write("  WITHDRAWN %+6.1f [%+6.1f, %+6.1f]  %-18s %-10s "
+                  "(blinded: not a measurement, excluded from every count "
+                  "below)\n" % (d[0], d[1], d[2], NICE[m], impl))
     for g, m, impl, d in sorted(sortable):
         star = "*" if (d[1] > 0 or d[2] < 0) else " "
         out.write("%s %+6.1f [%+6.1f, %+6.1f]  %-18s %-10s level %d%s (%s)\n"
@@ -489,9 +902,13 @@ def main(argv):
               "implementation at all.\n" % n_cmp)
     out.write("  %d reproduce within the interval, in both conditions: %s\n"
               % (len(both), ", ".join(NICE[m] for m in both) or "none"))
-    out.write("  %d diverge and are not yet explained: %s\n"
+    out.write("  %d diverge, with the cause attributed: %s\n"
               % (len(neither) + len(mixed),
                  ", ".join(NICE[m] for m in neither + mixed) or "none"))
+    out.write("  %d could not be measured at all, its kvpress rows being "
+              "blinded: %s\n"
+              % (len(unmeasured), ", ".join(NICE[m] for m in unmeasured)
+                 or "none"))
     out.write("  1 more is reachable inside kvpress: H2O against "
               "ObservedAttentionPress.\n")
     out.write("  2 more are reachable outside it: KIVI and BUZZ both have "

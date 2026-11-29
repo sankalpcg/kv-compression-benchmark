@@ -180,8 +180,17 @@ implementation scores it.
 | --- | --- |
 | `ruler-llama-8b-4k-kvpress` | the six policies both implement, at a fifth of the cache |
 | `ruler-llama-8b-4k-kvpress-more` | ChunkKV, Knorm and ExpectedAttention, which this harness has no counterpart to |
-| `ruler-llama-8b-4k-kvpress-recheck` | PyramidKV repeated with the ragged-cache accounting corrected; reproduces the first set row for row, generated text included |
-| `ruler-llama-8b-4k-kvpress-nopool` | SnapKV and PyramidKV with kvpress's score pooling off (`kernel_size=1`), the diagnostic that rules pooling out as the cause of the two disagreements |
+| `ruler-llama-8b-4k-kvpress-recheck` | PyramidKV repeated with the ragged-cache accounting corrected; reproduces the first set row for row, generated text included, which shows determinism and not correctness |
+| `ruler-llama-8b-4k-kvpress-nopool` | SnapKV and PyramidKV with kvpress's score pooling off (`kernel_size=1`); it rules pooling out for SnapKV, and its PyramidKV arm is invalid |
+| `ruler-llama-8b-4k-kvpress-matched` | the attribution ladder at `kernel_size=7`; its SnapKV arms close the disagreement to 0.1 points, its PyramidKV arms are invalid |
+| `ruler-llama-8b-4k-ragged-control` | this harness's own selection on the library kvpress pins; built before the mask was fixed, so it is a determinism check and not a clean control |
+
+**PyramidKV rows in the four kvpress sets above are not measurements of the
+policy.** They ran under `ATTN_IMPL=sdpa`, where the mask this harness
+substituted for a ragged cache meant attend-nowhere, so every layer shorter
+than the longest attended to nothing. No other policy leaves a ragged cache
+under kvpress, so no other row is touched. See
+`reports/kvpress_fixC_findings.txt`.
 
 The script refuses to run against a set `index.json` marks unusable, stops if
 two sets disagree on a cell they share rather than letting one overwrite the
