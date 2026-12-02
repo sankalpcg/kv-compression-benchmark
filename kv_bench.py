@@ -5,10 +5,20 @@ one budget definition, one decode loop. It measures accuracy retention against
 compression ratio and nothing else. Throughput and latency are hardware-bound
 and are not reported.
 
-How it works: run prefill, slice the resulting KV cache, decode manually. No
-monkey-patching, so it runs on any HF causal LM and behaves the same on CPU and
-GPU. The eviction signals come from a chunked prefill, reduced to column sums as
-each chunk is processed so the full [B,H,Q,K] tensor is never held.
+How it works: run prefill, slice the resulting KV cache, decode manually. The
+selection itself touches nothing inside the model, so it runs on any HF causal
+LM and behaves the same on CPU and GPU. The eviction signals come from a chunked
+prefill, reduced to column sums as each chunk is processed so the full
+[B,H,Q,K] tensor is never held.
+
+One exception, and it is load-bearing: a policy that keeps a different number of
+entries per layer leaves a RAGGED cache, and transformers builds one shared
+attention mask sized from layer 0. install_ragged_mask_patch() therefore wraps
+every attention forward to resize that mask to the layer's own width. PyramidKV
+and BUZZ both produce ragged caches. The wrapper is installed only for models
+whose layers it recognises, and build_model() refuses to run a ragged policy if
+it did not install on every layer -- an unpatched layer is a wrong mask, which
+on some versions is a shape error and on others is silent.
 
 Deviations from the original papers, which belong beside any number this
 produces:
@@ -194,6 +204,8 @@ LONGLINGUA_MODEL = os.environ.get("LONGLINGUA_MODEL", "NousResearch/Llama-2-7b-h
 # them. Its own NaturalQuestions evaluation feeds it twenty retrieved
 # documents; a RULER haystack arrives as one blob. See _as_passages.
 LONGLINGUA_CHUNKS = int(os.environ.get("LONGLINGUA_CHUNKS", 20))
+# Share of samples the prompt compressor may fail on before the run is refused.
+PROMPT_MAX_FAIL = float(os.environ.get("PROMPT_MAX_FAIL", 0.1))
 
 # Reference-implementation arm. With KVPRESS=1 the selection is made by
 # NVIDIA's kvpress rather than by select_indices(), and everything else -- the
@@ -213,6 +225,53 @@ ATTN_IMPL    = os.environ.get("ATTN_IMPL", "eager")
 # weights, same documents. Never set it for a row reported as a measurement of a
 # policy; build_kernel stamps LEGACY in the slug of any stage that does.
 LEGACY_MASK  = os.environ.get("LEGACY_MASK", "0") == "1"
+
+# Policies that rank positions WITHOUT reading attention. Everything else in
+# select_indices() ranks on the attention signals prefill_with_scores() collects
+# (h2o, snapkv, pyramidkv, tova, valueaware, buzz), and those signals exist only
+# when the attention module returns its weights, which is eager attention and
+# nothing else: sdpa, flash and flex return None in their place. Defined by
+# exclusion on purpose, so a policy added later is guarded until someone says it
+# does not read scores.
+SCORE_FREE_METHODS = frozenset({"full", "streamingllm", "keydiff", "kivi"})
+
+
+def score_policies(methods):
+    """The members of `methods` that rank on collected attention scores."""
+    return [m for m in methods if m not in SCORE_FREE_METHODS]
+
+
+def check_attention_config(methods, impl, kvpress, where="ATTN_IMPL"):
+    """Refuse a score-ranking policy under an attention path that yields no scores.
+
+    Under ATTN_IMPL=sdpa with the default ATTN_HOOKS=1 the reducing hook sees
+    output[1] is None and returns without folding anything in, so every signal
+    stays at its zero initialisation. h2o, snapkv, pyramidkv, tova, valueaware
+    and buzz then all rank an all-zero vector: topk breaks the tie by index, the
+    cache keeps the sinks, the recent window and the first free positions, the
+    logits are finite and the rows score plausibly. Nothing raises. This is a
+    SystemExit, not a warning, and it runs before the model is downloaded.
+
+    The kvpress arm is exempt: it never calls prefill_with_scores, the selection
+    is kvpress's own, and its stages legitimately run sdpa.
+    """
+    if kvpress:
+        return
+    bad = score_policies(methods)
+    if bad and str(impl).strip().lower() != "eager":
+        raise SystemExit(
+            "%s=%s yields no attention scores, but %s rank on them. The "
+            "signals would all be zero and the run would complete with "
+            "finite, plausible, meaningless rows. Use ATTN_IMPL=eager, or "
+            "restrict METHODS to %s, or set KVPRESS=1 to use the reference "
+            "implementation." % (where, impl, ",".join(bad),
+                                 ",".join(sorted(SCORE_FREE_METHODS))))
+
+
+check_attention_config(METHODS, ATTN_IMPL, KVPRESS)
+# The post-prefill mass check runs whenever the harness's own selection is in use
+# and any policy in METHODS reads the signals.
+SCORE_CHECK = (not KVPRESS) and bool(score_policies(METHODS))
 
 RULER_CONDITIONS = os.environ.get("RULER_CONDITIONS", "qhidden").split(",")
 _RULER_COND_OK = ("qhidden", "qvisible", "qdecoy", "qreuse", "qsecondvisible")
@@ -367,11 +426,14 @@ def install_ragged_mask_patch(model):
     means masked: under ATTN_IMPL=sdpa the rebuilt mask told every layer
     shorter than the longest to attend to nothing at all. It did not raise,
     because a fully masked row returns zeros rather than NaN here, so
-    check_finite never saw it. The cost fell entirely on PyramidKV, the only
-    policy that leaves a ragged cache, and only on the sdpa runs, which is why
-    the kvpress comparison read PyramidKV at 7.7 while this harness's own eager
-    runs read it at 52.7. Slicing keeps whatever the dtype means and keeps the
-    causal block exact.
+    check_finite never saw it. The severe form fell on PyramidKV in the kvpress
+    runs: those are the only sdpa stages, and PyramidKV is the only ragged
+    policy any of them runs. Under eager the rebuilt mask left the cached
+    positions attendable and erased the causal block over the tokens forwarded
+    after compression, which hits PyramidKV AND BUZZ wherever a multi-token
+    suffix follows; that cost is unquantified, so 52.7 is not a clean reference
+    either. A single-token forward is unaffected in both: with q = 1 the causal
+    block is empty and the two masks give bit-identical logits.
 
     Returns True if the patch installed.
     """
@@ -379,10 +441,14 @@ def install_ragged_mask_patch(model):
         layers = model.model.layers
     except AttributeError:
         return False
-    n = 0
+    n, total = 0, 0
     for layer in layers:
+        total += 1
         attn = getattr(layer, "self_attn", None)
-        if attn is None or getattr(attn, "_ragged_patched", False):
+        if attn is not None and getattr(attn, "_ragged_patched", False):
+            n += 1
+            continue
+        if attn is None:
             continue
         orig = attn.forward
 
@@ -392,54 +458,70 @@ def install_ragged_mask_patch(model):
                 pkv = kw.get("past_key_values", kw.get("past_key_value", None))
                 hs = kw.get("hidden_states", args[0] if args else None)
                 if am is not None and pkv is not None and hs is not None:
-                    try:
-                        li = attn_mod.layer_idx
-                        past = cache_layers(pkv)[li][0].shape[2]
-                        q = hs.shape[1]
-                        want = past + q
-                        if LEGACY_MASK:
-                            # The old behaviour, kept verbatim so the A/B is
-                            # honest: rebuild at this layer's width with zeros
-                            # of the incoming dtype, which means "attend
-                            # everywhere" to eager's additive float mask and
-                            # "attend to nothing" to sdpa's boolean one.
-                            if am.shape[-1] != want:
-                                _log_mask_dtype(am, attn_mod)
-                                kw["attention_mask"] = torch.zeros(
-                                    am.shape[0], 1, q, want,
-                                    dtype=am.dtype, device=am.device)
-                            return _orig(*args, **kw)
+                    # No blanket except. The only routine failure is a cache
+                    # layer that holds nothing yet (the first prefill chunk;
+                    # transformers creates the layers lazily with keys=None),
+                    # and that is tested for, not caught. Anything else that
+                    # goes wrong here -- a layer without layer_idx, an
+                    # unrecognised cache, a mask that is not a tensor, a
+                    # failure inside _repair_causal_block -- used to be
+                    # swallowed, and the ORIGINAL mask then went through
+                    # unrepaired: a flattened causal triangle on any layer
+                    # whose width already matched, with no error at all.
+                    li = attn_mod.layer_idx
+                    held = cache_layers(pkv)
+                    if (li >= len(held) or held[li][0] is None
+                            or held[li][0].dim() != 4):
+                        return _orig(*args, **kw)
+                    past = held[li][0].shape[2]
+                    q = hs.shape[1]
+                    want = past + q
+                    if LEGACY_MASK:
+                        # The old behaviour, kept verbatim so the A/B is
+                        # honest: rebuild at this layer's width with zeros
+                        # of the incoming dtype, which means "attend
+                        # everywhere" to eager's additive float mask and
+                        # "attend to nothing" to sdpa's boolean one.
                         if am.shape[-1] != want:
                             _log_mask_dtype(am, attn_mod)
-                            if am.shape[-1] >= want:
-                                am = am[..., -want:]
-                            else:
-                                # Reachable. The mask is sized from layer 0, not
-                                # from the longest layer, so any policy whose
-                                # layer 0 is not the longest arrives here. That
-                                # is never PyramidKV, whose ramp makes layer 0
-                                # the largest, but it is routinely BUZZ. Widen
-                                # with the value that means "attend", which is
-                                # dtype-dependent for the same reason as above.
-                                pad = torch.full(
-                                    am.shape[:-1] + (want - am.shape[-1],),
-                                    (True if am.dtype == torch.bool else 0),
-                                    dtype=am.dtype, device=am.device)
-                                am = torch.cat([pad, am], -1)
-                        # Outside the resize branch on purpose. A layer whose
-                        # width already matches can still have been handed a
-                        # flattened triangle, which is exactly what happens to
-                        # layer 0 itself when it is not the longest layer.
-                        kw["attention_mask"] = _repair_causal_block(am, q)
-                    except Exception:
-                        pass
+                            kw["attention_mask"] = torch.zeros(
+                                am.shape[0], 1, q, want,
+                                dtype=am.dtype, device=am.device)
+                        return _orig(*args, **kw)
+                    if am.shape[-1] != want:
+                        _log_mask_dtype(am, attn_mod)
+                        if am.shape[-1] >= want:
+                            am = am[..., -want:]
+                        else:
+                            # Reachable. The mask is sized from layer 0, not
+                            # from the longest layer, so any policy whose
+                            # layer 0 is not the longest arrives here. That
+                            # is never PyramidKV, whose ramp makes layer 0
+                            # the largest, but it is routinely BUZZ. Widen
+                            # with the value that means "attend", which is
+                            # dtype-dependent for the same reason as above.
+                            pad = torch.full(
+                                am.shape[:-1] + (want - am.shape[-1],),
+                                (True if am.dtype == torch.bool else 0),
+                                dtype=am.dtype, device=am.device)
+                            am = torch.cat([pad, am], -1)
+                    # Outside the resize branch on purpose. A layer whose
+                    # width already matches can still have been handed a
+                    # flattened triangle, which is exactly what happens to
+                    # layer 0 itself when it is not the longest layer.
+                    kw["attention_mask"] = _repair_causal_block(am, q)
                 return _orig(*args, **kw)
             return fwd
 
         attn.forward = make(attn)
         attn._ragged_patched = True
         n += 1
-    return n > 0
+    # Every layer or nothing. A layer left unpatched keeps the mask sized from
+    # layer 0. On the installed transformers (5.x) that is a shape error on a
+    # ragged cache; older 4.x eager_attention_forward instead sliced the mask's
+    # FIRST columns down to the layer's key count, which cuts the wrong end and
+    # the causal block along with it, without raising.
+    return total > 0 and n == total
 
 
 def cache_seq_len(cache):
@@ -476,6 +558,23 @@ def _question(city):
             "Answer with the number only." % city)
 
 
+_FALLBACK_SEEN = set()
+
+
+def _note_fallback(tag, why):
+    """Say once, in the log, that a prompt fell back to unformatted text.
+
+    The three chat-template fallbacks below hit every policy equally, so they do
+    not skew a comparison between policies, but they do change what 'full'
+    scores and what a cross-model comparison means. They used to be silent.
+    """
+    if tag in _FALLBACK_SEEN:
+        return
+    _FALLBACK_SEEN.add(tag)
+    print("  NOTE: %s fell back to an unformatted prompt (%s); every cell of "
+          "this run is prompted that way" % (tag, why), flush=True)
+
+
 def _wrap(tokenizer, document, question, question_first):
     """Assemble the chat prompt with the question before or after the body."""
     if question_first:
@@ -488,7 +587,8 @@ def _wrap(tokenizer, document, question, question_first):
         return tokenizer.apply_chat_template(
             [{"role": "user", "content": content}],
             tokenize=False, add_generation_prompt=True)
-    except Exception:
+    except Exception as exc:
+        _note_fallback("_wrap", type(exc).__name__)
         return content + "\nAnswer: "
 
 
@@ -684,8 +784,9 @@ def _followup_suffix(tokenizer, document, question, followup):
             tokenize=False, add_generation_prompt=True)
         if three.startswith(one):
             return three[len(one):]
-    except Exception:
-        pass
+        _note_fallback("_followup_suffix", "template does not extend its own prefix")
+    except Exception as exc:
+        _note_fallback("_followup_suffix", type(exc).__name__)
     # Fallback for a tokenizer without a usable chat template.
     return "\n\n" + followup + "\nAnswer: "
 
@@ -969,7 +1070,8 @@ def ruler_prompt(tokenizer, sample, condition):
             tokenize=False, add_generation_prompt=True)
         pre, rest = tmpl.split(_SENT_C, 1)
         mid, post = rest.split(_SENT_Q, 1)
-    except Exception:
+    except Exception as exc:
+        _note_fallback("ruler_prompt", type(exc).__name__)
         pre, mid, post = "", "\n\n", "\n"
     tail = post
     if condition in ("qreuse", "qsecondvisible"):
@@ -1120,6 +1222,17 @@ def compress_prompts(samples):
     orig = sum(s["orig_ctx_tokens"] for s in samples)
     print("  realised rate %.3f over %d samples (%d failures)"
           % (kept / max(1, orig), len(samples), n_fail), flush=True)
+    # Individual failures are tolerated and recorded (rate 1.0 in the row), but
+    # a compressor that fails on most of the set is not a compression arm. The
+    # first LongLLMLingua attempt ran out of memory on all 130 samples and the
+    # sweep carried on with every context uncompressed under a compressed label.
+    if samples and n_fail / len(samples) > PROMPT_MAX_FAIL:
+        raise SystemExit(
+            "%s failed on %d of %d samples (limit %.0f%%, PROMPT_MAX_FAIL): "
+            "those contexts were left uncompressed, so the rows would be "
+            "labelled %s while measuring no compression."
+            % (PROMPT_COMPRESS, n_fail, len(samples),
+               100 * PROMPT_MAX_FAIL, PROMPT_COMPRESS))
 
     del comp
     gc.collect()
@@ -1276,6 +1389,34 @@ def _module_device(module, default):
     return default
 
 
+def check_signal_mass(sig, S, tol=0.10):
+    """Raise unless every layer's signals carry the mass softmax guarantees.
+
+    Each query row of an attention matrix sums to 1, so over a whole prefill the
+    H2O signal sums to S, the observation-window signal to min(OBS_WINDOW, S)
+    and the final-query signal to 1, in every layer, whatever the model. A
+    signal that is all zero, short a layer, or non-finite means the reducing
+    hook never saw the weights (sdpa/flash/flex return None for them, and the
+    hook then returns early) or saw garbage. Nothing downstream would notice:
+    topk over a zero vector ties and keeps the first indices, over NaN it
+    prefers the NaNs, and either way the logits are finite. check_finite only
+    ever looks at the logits. This is the guard that does not depend on knowing
+    which configuration caused it.
+    """
+    want = {"acc": float(S), "win": float(min(OBS_WINDOW, S)), "lastq": 1.0}
+    for name, target in want.items():
+        for li, v in enumerate(sig[name]):
+            tot = float(v.sum())
+            if not math.isfinite(tot) or abs(tot - target) > tol * target:
+                raise RuntimeError(
+                    "attention signal %r in layer %d sums to %s where a "
+                    "softmax guarantees %.1f: the layer's attention weights "
+                    "never reached the reducer (attention implementation "
+                    "without weights, or a hook that returned early). Every "
+                    "score-ranked policy would be ranking noise or ties."
+                    % (name, li, tot, target))
+
+
 @torch.no_grad()
 def prefill_with_scores(model, input_ids):
     """
@@ -1369,8 +1510,12 @@ def prefill_with_scores(model, input_ids):
             del attns
         del out
         gc.collect()
-    return (cache, {"acc": state["acc"], "win": state["win"],
-                    "lastq": state["lastq"]}, last_logits)
+    sig = {"acc": state["acc"], "win": state["win"], "lastq": state["lastq"]}
+    # Only when a score-ranked policy will read them: a run of score-free
+    # policies has no use for the signals and must not be refused for them.
+    if SCORE_CHECK:
+        check_signal_mass(sig, S)
+    return (cache, sig, last_logits)
 
 
 # Selection policies. Each returns the indices to keep, sorted ascending.
@@ -1500,14 +1645,26 @@ def _fake_quant(x, bits, dim, group=0):
     cover every outlier in them and the step size that follows is far coarser
     than the data needs. group=0 keeps the whole axis in one group, which is
     what this harness did before the group size was exposed.
+
+    An explicit `group` that does not divide the axis is refused rather than
+    quietly collapsed to one group. That fallback used to be silent, and
+    because the keys are quantised along the sequence it fired on all but one
+    prompt length in `group`: the run then wrote rows labelled grouped whose
+    keys carried a single scale per channel across the whole sequence. The
+    caller hands in a whole number of groups instead, which is what KIVI does
+    by leaving the leftover tokens in the full-precision residual.
     """
     qmax = float(2 ** bits - 1)
     n = x.shape[dim]
     g = int(group) if group and group > 0 else n
+    if group and group > 0 and g < n and n % g:
+        raise ValueError(
+            "group=%d does not divide axis %d of length %d; quantising that as "
+            "one group would silently measure the ungrouped format instead"
+            % (g, dim, n))
     if g >= n or n % g:
         # One group, either because that is what was asked for or because the
-        # axis does not divide evenly and a ragged tail would quantise on a
-        # different footing from the rest.
+        # axis is shorter than a single group.
         mn = x.amin(dim=dim, keepdim=True)
         mx = x.amax(dim=dim, keepdim=True)
         scale = (mx - mn).clamp(min=1e-8) / qmax
@@ -1540,6 +1697,26 @@ def quantise_cache(cache, ratio):
     for li, (k, v) in enumerate(cache_layers(cache)):
         S = k.shape[2]
         split = max(0, S - RECENT)
+        # Only whole groups are quantised. KIVI splits the cache the same way:
+        # the grouped part holds complete groups and the leftover tokens that
+        # cannot fill one stay in the full-precision residual beside the recent
+        # window. Flooring here is what makes that true of the keys, which are
+        # grouped along the sequence; the values group along head_dim, which
+        # 32 divides, so they need nothing.
+        #
+        # This is load-bearing, not tidying. _fake_quant used to drop silently
+        # to ONE group when the axis did not divide, and split = S - RECENT is
+        # a multiple of KIVI_GROUP for only one prompt length in KIVI_GROUP, so
+        # under KIVI_GROUP=32 nearly every key cache was quantised UNGROUPED
+        # while the row said grouped. Finite logits, plausible scores, no error.
+        #
+        # The cost is that the residual grows from RECENT to at most
+        # RECENT + KIVI_GROUP - 1 tokens, so a grouped run holds a few more
+        # tokens in fp16 than its ungrouped counterpart. KIVI's own ablation
+        # sweeps the residual length over 32, 64, 96 and 128 and finds no
+        # consistent trend, which is the range this drift stays inside.
+        if KIVI_GROUP > 0:
+            split = (split // KIVI_GROUP) * KIVI_GROUP
         if split == 0:
             continue
         kq, vq = k.clone(), v.clone()
@@ -1565,7 +1742,7 @@ def quantise_cache(cache, ratio):
 #   * kvpress `compression_ratio` is the fraction REMOVED. Twenty per cent kept
 #     is compression_ratio=0.8.
 #   * kvpress SnapKV takes the observation window as `window_size`; the harness
-#     calls the same quantity OBS_WINDOW, and Section 7.4's sweep is over it,
+#     calls the same quantity OBS_WINDOW, and Section 7.6.6's sweep is over it,
 #     so the two must be set from the same number or the arms are not matched.
 #
 # ObservedAttentionPress (the kvpress stand-in for H2O) is deliberately absent:
@@ -2077,6 +2254,13 @@ def hf_auth():
     return bool(tok)
 
 
+def resolved_attn_impl(model):
+    """The attention implementation the model actually uses, lower-cased."""
+    return str(getattr(model.config, "_attn_implementation", None)
+               or getattr(model.config, "attn_implementation", None)
+               or "unknown").strip().lower()
+
+
 def build_model():
     torch.manual_seed(SEED)
     n_gpu = report_hardware()
@@ -2125,6 +2309,18 @@ def build_model():
     except TypeError:
         model = AutoModelForCausalLM.from_pretrained(MODEL, torch_dtype=DTYPE, **kw)
     model = (model if multi else model.to(DEVICE)).eval()
+    # The implementation the model RESOLVED, not the one requested. The startup
+    # check above can only see the environment variable; transformers can fall
+    # back to a different backend and still load without complaint.
+    resolved = resolved_attn_impl(model)
+    print("attention implementation: requested=%s resolved=%s hooks=%d"
+          % (ATTN_IMPL, resolved, ATTN_HOOKS), flush=True)
+    check_attention_config(METHODS, resolved, KVPRESS,
+                           where="the resolved attention implementation")
+    if resolved != str(ATTN_IMPL).strip().lower():
+        print("  WARNING: requested ATTN_IMPL=%s but the model resolved %s; "
+              "the log and the result rows report the resolved one"
+              % (ATTN_IMPL, resolved), flush=True)
     if multi:
         # Refuse a silent offload. A tighter cap makes accelerate more willing to use
         # cpu or disk, which does not fail, it just runs about 50x slower.
@@ -2158,8 +2354,16 @@ def build_model():
     ragged = [m for m in METHODS
               if m.startswith("pyramidkv") or m.startswith("buzz")]
     if not ok and ragged:
-        print("  WARNING: patch failed; %s will error on ragged layers"
-              % ", ".join(ragged), flush=True)
+        # Refuse rather than warn. On transformers 5.x an unpatched ragged
+        # layer raises a shape error, but 4.x eager sliced a too-wide mask from
+        # the wrong end without raising, and a warning let that run to
+        # completion with plausible rows.
+        raise SystemExit(
+            "the ragged-mask patch did not install on every layer of this "
+            "model, and %s leave a ragged cache. Their masks would be wrong "
+            "or raise mid-run. Drop those methods or extend "
+            "install_ragged_mask_patch to this architecture."
+            % ", ".join(ragged))
     return tok, model
 
 
@@ -2273,6 +2477,8 @@ def main_ruler():
                    second_depth=smp.get("second_depth", -1.0),
                    kept_min=(span[0] if span else -1),
                    kept_max=(span[1] if span else -1),
+                   attn_impl=resolved_attn_impl(model), attn_hooks=ATTN_HOOKS,
+                   legacy_mask=int(LEGACY_MASK), kvpress=KVPRESS, kivi_group=KIVI_GROUP,
                    prompt_compress=PROMPT_COMPRESS,
                    prompt_rate=(round(smp["kept_ctx_tokens"] / smp["orig_ctx_tokens"], 4)
                                 if smp.get("orig_ctx_tokens") else 1.0),
@@ -2386,6 +2592,8 @@ def main():
                    depth=depth, trial=trial,
                    condition=cond, distractors=DISTRACTORS,
                    haystack=HAYSTACK,
+                   attn_impl=resolved_attn_impl(model), attn_hooks=ATTN_HOOKS,
+                   legacy_mask=int(LEGACY_MASK), kvpress=KVPRESS, kivi_group=KIVI_GROUP,
                    model=MODEL, ctx=CTX, seq_len=S, kept=round(kept, 2),
                    actual_ratio=round(kept / S, 4),
                    answer=answer, output=text.strip()[:120], hit=hit,

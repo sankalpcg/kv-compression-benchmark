@@ -1,3 +1,32 @@
+# ======================================================================
+# PROVENANCE: the ragged-cache attention mask
+# ======================================================================
+# Only PyramidKV and BUZZ leave a ragged cache. Every other policy below
+# keeps a uniform cache, never reaches the mask resize, and is unaffected.
+#
+# eager rows (every stage outside kvpress, including these): cached
+# positions were masked correctly, but the rebuild erased the causal
+# block over the forwarded question suffix. Re-measured since:
+#   The size DEPENDS ON THE CONFIGURATION and must not be assumed small.
+#   The rebuild erased the causal block over the forwarded question, so
+#   the cost scales with how long that question is. Measured by
+#   re-running the identical cell on the corrected patch, with full and
+#   SnapKV as anchors because they keep a uniform cache and never reach
+#   the resize: on RULER at 4,096 tokens the anchors came back identical
+#   on 260 of 260 generations each and PyramidKV moved 52.7 to 52.3, a
+#   paired -0.33 with a 95 per cent interval of [-2.60, +1.60]. On
+#   LooGLE shortdep_qa at 16,384 tokens, where the questions are far
+#   longer, the anchors were again identical on 100 of 100 each but
+#   PyramidKV moved 33.7 to 24.8 and BUZZ 6.5 to 2.5. Eight points, not
+#   a third of one. Treat every un-re-measured PyramidKV or BUZZ cell as
+#   carrying an unknown error of up to that order until its own A/B
+#   exists.
+#
+# Sets re-measured on the corrected patch carry ragged_mask in
+# results/index.json and are named *-maskfixed. A PyramidKV or BUZZ cell
+# drawn from any other set predates the fix, and the size of the error
+# there is not known without its own A/B.
+# ======================================================================
 # cells: 20 complete, 0 partial (excluded)
 # bootstrap: 10000 replicates, seed 20261111, cluster = task, unit = trial
 ==============================================================================

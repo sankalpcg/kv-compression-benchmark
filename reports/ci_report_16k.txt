@@ -1,3 +1,32 @@
+# ======================================================================
+# PROVENANCE: the ragged-cache attention mask
+# ======================================================================
+# Only PyramidKV and BUZZ leave a ragged cache. Every other policy below
+# keeps a uniform cache, never reaches the mask resize, and is unaffected.
+#
+# eager rows (every stage outside kvpress, including these): cached
+# positions were masked correctly, but the rebuild erased the causal
+# block over the forwarded question suffix. Re-measured since:
+#   The size DEPENDS ON THE CONFIGURATION and must not be assumed small.
+#   The rebuild erased the causal block over the forwarded question, so
+#   the cost scales with how long that question is. Measured by
+#   re-running the identical cell on the corrected patch, with full and
+#   SnapKV as anchors because they keep a uniform cache and never reach
+#   the resize: on RULER at 4,096 tokens the anchors came back identical
+#   on 260 of 260 generations each and PyramidKV moved 52.7 to 52.3, a
+#   paired -0.33 with a 95 per cent interval of [-2.60, +1.60]. On
+#   LooGLE shortdep_qa at 16,384 tokens, where the questions are far
+#   longer, the anchors were again identical on 100 of 100 each but
+#   PyramidKV moved 33.7 to 24.8 and BUZZ 6.5 to 2.5. Eight points, not
+#   a third of one. Treat every un-re-measured PyramidKV or BUZZ cell as
+#   carrying an unknown error of up to that order until its own A/B
+#   exists.
+#
+# Sets re-measured on the corrected patch carry ragged_mask in
+# results/index.json and are named *-maskfixed. A PyramidKV or BUZZ cell
+# drawn from any other set predates the fix, and the size of the error
+# there is not known without its own A/B.
+# ======================================================================
 # cells: 20 complete, 0 partial (excluded)
 # bootstrap: 10000 replicates, seed 20261111, cluster = task, unit = trial
 ==============================================================================
@@ -9,11 +38,11 @@ Meta-Llama-3.1-8B-Instruct
   StreamingLLM             29.4 [ 23.3, 35.6]
   H2O                      33.7 [ 29.5, 38.4]
   SnapKV                   59.6 [ 55.2, 64.1]
-  PyramidKV                51.0 [ 46.1, 56.0]
+  PyramidKV                54.9 [ 50.1, 59.8]
   TOVA                     67.0 [ 63.0, 71.3]
   KeyDiff                  64.8 [ 60.7, 68.8]
   Value-aware              39.8 [ 35.3, 44.5]
-  BUZZ                     27.4 [ 22.3, 32.7]
+  BUZZ                     30.1 [ 24.6, 35.8]
   KIVI (ungrouped)         89.5 [ 85.5, 93.3]
 
 ==============================================================================
@@ -24,23 +53,23 @@ PAIRED CONTRASTS
   KeyDiff - TOVA (best other eviction) @ 20%               -2.2 [  -7.2,  +2.6] p=0.3784 not separated
 
 ### Meta-Llama-3.1-8B-Instruct: is BUZZ last?
-  StreamingLLM (2nd worst) - BUZZ @ 20%                    +1.9 [  -5.2,  +9.0] p=0.5774 not separated
+  StreamingLLM (2nd worst) - BUZZ @ 20%                    -0.7 [  -7.9,  +6.6] p=0.8518 not separated
 
 ### Meta-Llama-3.1-8B-Instruct: quantisation against the best eviction policy
   KIVI - KeyDiff @ 20%                                    +24.7 [ +19.7, +29.8] p=0.0001 SEPARATES
 
 ### Meta-Llama-3.1-8B-Instruct: SnapKV against PyramidKV
-  SnapKV - PyramidKV @ 20%                                 +8.7 [  +4.5, +12.9] p=0.0001 SEPARATES
+  SnapKV - PyramidKV @ 20%                                 +4.7 [  +1.5,  +8.1] p=0.0046 SEPARATES
 
 ### Meta-Llama-3.1-8B-Instruct: query visible minus query hidden
   StreamingLLM @ 20%                                       +0.8 [  -1.5,  +3.1] p=0.7208 not separated
   H2O @ 20%                                                +0.5 [  -0.8,  +2.3] p=0.6604 not separated
   SnapKV @ 20%                                            +22.4 [ +16.3, +28.6] p=0.0001 SEPARATES
-  PyramidKV @ 20%                                         +31.9 [ +26.2, +37.7] p=0.0001 SEPARATES
+  PyramidKV @ 20%                                         +27.7 [ +21.6, +33.9] p=0.0001 SEPARATES
   TOVA @ 20%                                              +12.5 [  +8.2, +16.7] p=0.0001 SEPARATES
   KeyDiff @ 20%                                            +3.7 [  +0.4,  +7.1] p=0.0272 SEPARATES
   Value-aware @ 20%                                        +0.1 [  -1.4,  +2.1] p=0.9804 not separated
-  BUZZ @ 20%                                               +1.0 [  -5.0,  +7.0] p=0.7496 not separated
+  BUZZ @ 20%                                               +3.8 [  -1.0,  +9.0] p=0.1314 not separated
   KIVI (ungrouped) @ 20%                                   -0.5 [  -3.5,  +2.5] p=0.7528 not separated
   Full cache (control) @ 100%                              -0.2 <- uncompressed baseline, reordering effect only
 
@@ -59,11 +88,11 @@ Full cache (no compression) & \multicolumn{1}{c}{90.0 (86.6--93.4)} \\
 StreamingLLM & 29.4 (23.3--35.6) \\
 H2O & 33.7 (29.5--38.4) \\
 SnapKV & 59.6 (55.2--64.1) \\
-PyramidKV & 51.0 (46.1--56.0) \\
+PyramidKV & 54.9 (50.1--59.8) \\
 TOVA & 67.0 (63.0--71.3) \\
 KeyDiff & 64.8 (60.7--68.8) \\
 Value-aware & 39.8 (35.3--44.5) \\
-BUZZ & 27.4 (22.3--32.7) \\
+BUZZ & 30.1 (24.6--35.8) \\
 KIVI (ungrouped) & 89.5 (85.5--93.3) \\
 \botrule
 \end{tabular}

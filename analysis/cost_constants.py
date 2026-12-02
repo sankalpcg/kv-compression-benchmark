@@ -2,7 +2,7 @@ r"""The constants behind the multi-query cost model, at every cell that has them
 
     python analysis/cost_constants.py > reports/ci_report_cost.txt
 
-Why this exists. Section 7.5 fills Equation (3) with a prefill constant and two
+Why this exists. Section 6.4 fills Equation (3) with a prefill constant and two
 decode constants and then quotes a single ratio between the query-agnostic and
 query-aware arrangements. Until now those constants came from one model at
 three lengths, so the ratio was a number from one case being read as a property
@@ -18,7 +18,7 @@ What the numbers mean.
       by how many policies happened to run on it.
   G   the wall-clock of one answer: compress, forward the question onto the
       compressed cache, and decode. It is the row's `secs`. This is the same
-      quantity Section 7.5 calls G, and it is not decode alone.
+      quantity Section 6.4 calls G, and it is not decode alone.
 
 Both arrangements being compared compress, so G is read at the compressed budget
 in both of them. Reading it uncompressed in the query-agnostic arm would charge
@@ -55,7 +55,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 RESULTS = os.path.join(ROOT, "results")
 
-K = 10          # queries over one document, matching Section 7.5
+K = 10          # queries over one document, matching Section 6.4
 RATIO = 0.2     # the budget the compressed decode constant is read at
 
 # One set per (model, length): the qhidden set with full task coverage that
@@ -173,7 +173,7 @@ def main(argv):
 
     out.write("\n## Where compressing makes the answer slower\n")
     out.write("# A smaller cache is supposed to decode faster. These cells "
-              "disagree, which is\n# why Section 7.5 says these constants "
+              "disagree, which is\n# why Section 6.4 says these constants "
               "track output length more than retained entries.\n")
     any_slower = False
     for r in rows_out:

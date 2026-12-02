@@ -1,0 +1,56 @@
+KVPRESS COMPARISON ON THE CORRECTED RAGGED MASK (2026-11-30)
+======================================================================
+RULER, Meta-Llama-3.1-8B-Instruct, 4,096 tokens, 13 tasks, 10 trials,
+20 per cent budget. "ours" = this harness's selection, "kvpress" =
+NVIDIA kvpress 0.5.5 making the selection through the same prompts,
+decode loop and scorer.
+
+                         ours   kvpress   ours - kvpress
+  SnapKV    qhidden      57.4     42.3        +15.1
+  SnapKV    qvisible     77.2     76.3         +0.9
+  PyramidKV qhidden      52.3     39.0        +13.3
+  PyramidKV qvisible     74.7     75.7         -1.0
+
+Sources: ours = ruler-llama-8b-4k-maskfixed (raggedfix3),
+kvpress = ruler-llama-8b-4k-kvpress-maskfixed (raggedfix1).
+
+WHAT THE BROKEN MASK HAD SAID
+  PyramidKV qhidden      52.7      7.7        +45.0   (kvpress blinded)
+  PyramidKV qvisible     74.7     19.9        +54.8   (kvpress blinded)
+
+The kvpress stages set ATTN_IMPL=sdpa. Under sdpa the old patch wrote a
+boolean mask of zeros, where False means masked, so every layer PyramidKV
+narrowed attended to nothing. SnapKV keeps a uniform cache, never reaches
+the resize, and is identical in both runs at 42.3 / 76.3, which is what
+makes the pair readable as an A/B.
+
+WHAT THIS CHANGES
+1. The divergence is not PyramidKV-specific. Corrected, SnapKV disagrees
+   by 15.1 points with the question hidden and PyramidKV by 13.3 --
+   the same magnitude and the same direction.
+2. With the question visible both agree: +0.9 and -1.0.
+3. Section 7.6.12 already attributes the SnapKV disagreement to kvpress's
+   score pooling: at kernel_size=7 it closes to 0.1 points. That
+   explanation is now available for PyramidKV too, but it is NOT yet
+   tested: the matched-kernel PyramidKV arm of
+   ruler-llama-8b-4k-kvpress-matched was blinded and has not been re-run.
+
+OPEN
+  The matched-kernel (kernel_size=7) PyramidKV arm on the corrected mask.
+  Until it exists, the 13.3 points are measured but unattributed.
+
+
+======================================================================
+ADDENDUM, same day: the query-visibility gap of the two implementations
+======================================================================
+  policy      arm        qhidden  qvisible   gap
+  SnapKV      ours          57.4      77.2   +19.8
+  SnapKV      kvpress       42.3      76.3   +34.0
+  PyramidKV   ours          52.3      74.7   +22.4
+  PyramidKV   kvpress       39.0      75.7   +36.7
+
+kvpress's selection shows a LARGER query-visibility gap than this
+harness's for both policies, because the two implementations agree with
+the question visible and disagree with it hidden. The blinded rows had
+implied 12.2 for kvpress PyramidKV, so any statement in Section 7.6.12
+or Table 20 about the reference implementation's gap is affected.

@@ -33,6 +33,10 @@ which for the query-visibility null claims is the result being asserted.
 """
 import sys, json, collections, re
 import numpy as np
+try:
+    from ragged_note import banner as _ragged_banner
+except ImportError:
+    from analysis.ragged_note import banner as _ragged_banner
 
 PATHS = sys.argv[1:] or ["kaggle_out_ruler/kv_bench_results.jsonl"]
 B = 10000
@@ -153,6 +157,7 @@ for c, a in sorted(by_cell.items()):
     arr.append(a)
 arr = np.asarray(arr, dtype=np.float32)
 cidx = {c: i for i, c in enumerate(cells)}
+_ragged_banner(sys.stderr, arm="eager")
 print("# cells: %d complete, %d partial (excluded)" % (len(cells), len(partial)),
       file=sys.stderr)
 for c, n in partial:

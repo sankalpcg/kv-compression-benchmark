@@ -30,6 +30,10 @@ import os
 import sys
 
 import numpy as np
+try:
+    from ragged_note import banner as _ragged_banner
+except ImportError:
+    from analysis.ragged_note import banner as _ragged_banner
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -93,6 +97,7 @@ def load(dirs):
 
 def main(argv):
     out = sys.stdout
+    _ragged_banner(out, arm="eager")
     out.write("# Best with the question visible against best with it hidden\n")
     out.write("# budget %.0f per cent, winner re-selected inside every replicate\n" % (100 * RATIO))
     out.write("# bootstrap: %d replicates, seed %d, cluster = task, unit = trial\n"

@@ -62,7 +62,12 @@ What the fourth cause is not
     compress() does, and once by a forward hook during prefill, as kvpress
     does. Logits, decoded tokens and mask resizes were identical. Shown under
     eager attention, in float32, on CPU.
-  * Not the transformers version. kvpress pins transformers 5.2.0 where this
+  * Not the transformers version, FOR PYRAMIDKV. See the later section on the
+    second defect: 5.2.0 does flatten the causal triangle, but only for a cache
+    whose layer 0 is not the longest, which is BUZZ's shape and never
+    PyramidKV's. The toy below was descending, so this test was valid for the
+    policy it was run on and does not generalise to BUZZ.
+    kvpress pins transformers 5.2.0 where this
     harness's own 4k runs used a later one, which was a real confound because
     the kvpress sets and the 52.7 were measured under different libraries. The
     same toy under 5.2.0 and 5.20.2 gives identical logits and tokens on a
@@ -74,12 +79,22 @@ One property, and only one: whether the per-layer budget is uniform. kvpress's
 PyramidKV at beta = 20 abandons the pyramid below about 3,200 tokens and keeps
 a uniform budget, which happens on 24 of its 130 documents. Splitting on it:
 
-  uniform budget   n = 24   33.3 hidden   58.3 visible
-  real pyramid     n = 106   0.9 hidden   12.0 visible
+  uniform budget   n = 24   41.7 hidden   58.3 visible
+  real pyramid     n = 106    1.8 hidden   14.1 visible
+  all              n = 130    7.7 hidden   19.9 visible   <- Table 20
+
+Recomputed from the rows 2026-11-30. The earlier figures in this note were
+33.3/58.3 and 0.9/12.0. A macro average over a 24-document subset is not
+well defined without saying how tasks with no document in the subset are
+treated, which is why the two differ; the full-set figures reproduce Table 20
+exactly, so the aggregation is right where it is unambiguous. Do not quote
+the subset averages in the article. The robust statement, and the one the
+argument needs, is the text identity above.
 
 On the same 24 documents kvpress's SnapKV scores 33.3 and 54.2, and its
-generated text is character-identical to SnapKV's on 24 of 24 hidden and 23 of
-24 visible. That is the right answer: a flat PyramidKV budget is SnapKV's
+generated text is character-identical to SnapKV's on 24 of 24 in BOTH
+conditions, recomputed directly from the rows. An earlier draft of this note
+said 23 of 24 visible, which was wrong. That is the right answer: a flat PyramidKV budget is SnapKV's
 budget under SnapKV's scorer, so identical output is what a sound
 implementation should produce. On the 106 ragged documents the identical-output
 count is 0 of 106, and SnapKV scores 48.2 and 83.1 where PyramidKV scores 0.9
@@ -108,7 +123,7 @@ ragged policy can be touched.
 TWO policies here leave a ragged cache, not one. PyramidKV is the obvious one.
 BUZZ is the other, and it was missed on the first pass: its segment windows
 overlap and are clipped at the sink and recent boundaries, so the kept count
-comes out data-dependent per layer (select_indices, kv_bench.py:1387-1411).
+comes out data-dependent per layer (select_indices, the buzz branch of kv_bench.py).
 The released rows show it directly. BUZZ has a fractional mean kept on 6,940 of
 its 7,290 rows, which is only possible if the layers differ in length, while
 every _topk_with_protected policy -- snapkv, h2o, tova, keydiff, streamingllm,
@@ -152,7 +167,7 @@ the stage ran under, because that is what decides whether zeros meant attend or
 masked.
 
   INVALID -- sdpa and ragged, the layers were blind
-  * Every RAGGED kvpress PyramidKV row: 7.7 and 19.9 in the article's Table 8,
+  * Every RAGGED kvpress PyramidKV row: 7.7 and 19.9 in the article's Table 20,
     the 12.2 gap, the 7.8/20.2 unpooled rows, and every PyramidKV rung of the
     ladder in section 1d. Measured through a blinded mask.
   * The qualifier "ragged" is load-bearing and the earlier draft of this note
@@ -199,7 +214,7 @@ masked.
 Re-measurement
 --------------
   raggedfix1  kvpress at its published settings, kernel 5, beta 20, the
-              configuration Table 8 quotes. SnapKV rides along and must come
+              configuration Table 20 quotes. SnapKV rides along and must come
               back unchanged at 42.3 and 76.3. QUEUED.
   raggedfix2  the full five-arm ladder at kernel 7, so section 1d can be
               rebuilt rung for rung. BUILT, waiting on a GPU slot.

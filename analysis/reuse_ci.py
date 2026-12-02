@@ -28,6 +28,10 @@ import os
 import sys
 
 import numpy as np
+try:
+    from ragged_note import banner as _ragged_banner
+except ImportError:
+    from analysis.ragged_note import banner as _ragged_banner
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -88,6 +92,7 @@ def main(argv):
                 max(p, 1.0 / B), bool(lo > 0 or hi < 0))
 
     out = sys.stdout
+    _ragged_banner(out, arm="eager")
     out.write("# Reuse cost: answering a second question from a cache compressed "
               "for a first\n")
     out.write("# RULER multi-key tasks (%s), %d trials each, %.0f per cent budget\n"

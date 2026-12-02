@@ -32,9 +32,12 @@ Three results are worth separating.
                  they are reported separately for that reason.
 
 What this CANNOT validate, stated here because the limit is the finding.
-Value-aware, BUZZ and KIVI have no reference implementation in kvpress or
-anywhere else we could find, so for those three the harness is the only
-implementation that exists and no amount of running closes the question. Three
+Value-aware, BUZZ and KIVI have no press in kvpress. That is not the same as
+having no implementation: BUZZ's and KIVI's authors both release code, outside
+kvpress and so outside the arrangement held fixed here, and section 4 below
+says so. For the value-aware criterion alone we found no released
+implementation, so for that one policy this harness is the only one we are
+aware of. Three
 further presses are in kvpress but cannot be measured through this harness at
 all; `KVPRESS_CANNOT` in kv_bench.py records which and why, and that dict is
 read here rather than restated, so the two cannot drift apart.
@@ -70,7 +73,13 @@ OURS = ["ruler-llama-8b-4k-qhidden-part1",
 # accounting corrected and reproduces the first row for row.
 THEIRS = ["ruler-llama-8b-4k-kvpress",
           "ruler-llama-8b-4k-kvpress-more",
-          "ruler-llama-8b-4k-kvpress-recheck"]
+          "ruler-llama-8b-4k-kvpress-recheck",
+          # The re-run on the CORRECTED mask. Listed last so load() lets it
+          # supersede the blinded PyramidKV rows of the three sets above,
+          # cell by cell. Its SnapKV arm is the anchor: SnapKV keeps a uniform
+          # cache, never reaches the resize, and comes back at 42.3/76.3,
+          # matching the first set to the decimal.
+          "ruler-llama-8b-4k-kvpress-maskfixed"]
 
 # The same presses with kvpress's score pooling switched off. This is a THIRD
 # implementation and not a correction to the second: kernel_size=1 changes which
@@ -80,14 +89,19 @@ THEIRS = ["ruler-llama-8b-4k-kvpress",
 THEIRS_NOPOOL = ["ruler-llama-8b-4k-kvpress-nopool"]
 
 # The attribution run. Same presses again, with the three parameters that
-# separate the two implementations removed one at a time. Every arm in it uses
+# separate the two implementations removed CUMULATIVELY, not one at a time:
+# each rung keeps what the rung before it set, so the last rung imposes the
+# kernel width, the head-averaged ranking and the pinned sinks together and
+# does not separate the three. Every arm in it uses
 # kvpress's kernel at width 7, this harness's width, so the smoothing
 # difference is gone from all of them; the arms named "matched" additionally
 # rank the way select_indices() ranks, and the "beta" arms use this harness's
 # layer ramp. Kept apart from THEIRS for the same reason the unpooled set is:
 # its snapkv and pyramidkv rows are a DIFFERENT configuration of the same
 # press, and folding them in would overwrite the measurement under test.
-THEIRS_MATCHED = ["ruler-llama-8b-4k-kvpress-matched"]
+THEIRS_MATCHED = ["ruler-llama-8b-4k-kvpress-matched",
+                  # Same, for the matched-kernel arms.
+                  "ruler-llama-8b-4k-kvpress-matched-maskfixed"]
 
 # This harness's own selection, run on the library kvpress pins. Not another
 # implementation: the same select_indices() as OURS, on the same documents,
@@ -144,7 +158,7 @@ THEIRS_ONLY = ["chunkkv", "expected", "knorm"]
 #                (EMNLP 2024), which is the paper that introduced the rule and
 #                which this review does not currently cite.
 #   influenced   H2O, SnapKV, TOVA, BUZZ, Value-aware, ChunkKV.
-#   PyramidKV is not in that table, but Section 7.4 states in print that SnapKV
+#   PyramidKV is not in that table, but Section 7.5 states in print that SnapKV
 #   and PyramidKV are query-influenced in this arrangement.
 #
 # ASSIGNED HERE, AFTER THE RUNS, and flagged as such wherever it is reported:
@@ -195,6 +209,21 @@ SDPA_SETS = {"ruler-llama-8b-4k-kvpress",
              "ruler-llama-8b-4k-kvpress-matched"}
 RAGGED_POLICIES = ("pyramidkv", "buzz")
 
+# Re-runs on the corrected patch. They are sdpa like the sets above, but the
+# patch they ran under narrows the mask and re-imposes the causal block, so a
+# ragged cache is no longer a blinded one. Checked before SDPA_SETS.
+CORRECTED_SETS = {"ruler-llama-8b-4k-kvpress-maskfixed",
+                  "ruler-llama-8b-4k-kvpress-matched-maskfixed",
+                  # This harness's own sets. Their ragged rows were replaced in
+                  # place by the corrected re-run; this script reads RATIO=0.2
+                  # only, and the re-run covers every ragged cell at that
+                  # budget, so every ragged row this script sees from them is a
+                  # corrected one. The 50 and 10 per cent cells of these sets
+                  # are NOT all corrected and are named in the article.
+                  "ruler-llama-8b-4k-qhidden-part1",
+                  "ruler-llama-8b-4k-qhidden-part2",
+                  "ruler-llama-8b-4k-qvisible"}
+
 
 def is_ragged(r):
     """Did this row leave layers of differing length?
@@ -210,7 +239,7 @@ def is_ragged(r):
     # sets reported kept as the longest layer's length rather than the mean over
     # layers, so a ragged cache shows up as a round number. The original kvpress
     # set reports 1423 where the same run re-accounted reports 729.62. Returning
-    # False on that would quietly certify Table 8's own rows as sound.
+    # False on that would quietly certify Table 20's own rows as sound.
     k = r.get("kept")
     if k is not None and float(k) != int(float(k)):
         return True
@@ -219,6 +248,8 @@ def is_ragged(r):
 
 def row_status(r):
     if not str(r.get("method", "")).startswith(RAGGED_POLICIES):
+        return "CLEAN"
+    if r.get("_set") in CORRECTED_SETS:
         return "CLEAN"
     ragged = is_ragged(r)
     # Unknown raggedness is treated as affected. Being wrong in that direction
@@ -250,7 +281,14 @@ def load(stems):
             r["_set"] = s
             r["_status"] = row_status(r)
             rows.append(r)
-    return rows
+    # A set listed later supersedes an earlier one on the same cell. This is
+    # how the corrected re-runs replace the blinded rows without discarding
+    # the arms they do not cover.
+    best = {}
+    for r in rows:
+        best[(r.get("task"), r.get("trial"), r.get("condition"),
+              r.get("method"), r.get("ratio"))] = r
+    return list(best.values())
 
 
 def main(argv):
@@ -289,12 +327,14 @@ def main(argv):
     # Which (implementation, policy) cells rest on blinded rows. Counting these
     # anywhere would be counting the mask rather than the policy, so the tallies
     # below drop them and say so instead of quietly including them.
-    blinded_cells = set()
+    blinded_cells, eager_cells = set(), set()
     for _impl, _rows in (("ours", ours), ("kvpress", theirs),
                          ("kvpress-k1", nopool), ("kvpress-k7", matched)):
         for _r in _rows:
             if _r["_status"] == "BLINDED":
                 blinded_cells.add((_impl, _r["method"]))
+            elif _r["_status"] == "EAGER_LEAK":
+                eager_cells.add((_impl, _r["method"]))
 
     # One grid per (implementation, condition, method): tasks x trials. Built
     # over the task and trial labels the runs share, so a cell is only compared
@@ -468,6 +508,14 @@ def main(argv):
             # Distance from this harness, pooled and unpooled. Closing means the
             # unpooled run sits nearer to ours than the pooled one did.
             d_pool, d_k1 = abs(t - o), abs(k - o)
+            # A blinded cell cannot move closer or further in any meaningful
+            # sense: neither of its two distances is a measurement. Counting it
+            # here made the tally read "0 of 4" when only 2 cells were real.
+            if ("kvpress", m) in blinded_cells:
+                out.write("%-12s %-10s %8.1f %8s %8s %10s %10s\n"
+                          % (NICE[m], cond[1:], o, "BLINDED", "BLINDED",
+                             "--", "--"))
+                continue
             verdict.append((m, cond, d_pool, d_k1))
             out.write("%-12s %-10s %8.1f %8.1f %8.1f %10.1f %10.1f\n"
                       % (NICE[m], cond[1:], o, t, k, t - o, k - o))
@@ -715,15 +763,19 @@ def main(argv):
         "\n# The ladder above was built to find which POLICY parameter explained\n"
         "# the disagreement, and the answer is that none of them does, because\n"
         "# the disagreement was not about the policy. Every rung of it ran under\n"
-        "# sdpa on a ragged cache, so every rung is blinded and the rungs are\n"
-        "# kept here only as the record of a diagnostic built on a wrong premise.\n"
-        "# The pooling width, the ramp and the ranking were each matched in turn\n"
-        "# and the score stayed near zero throughout, which is what a blinded\n"
-        "# mask predicts and no policy parameter does. Its one real finding is\n"
+        "# sdpa on a ragged cache, so every RAGGED rung is blinded; the 24\n"
+        "# documents per condition where beta = 20 abandons the pyramid keep a\n"
+        "# uniform budget and are sound, and they are what keeps these rungs\n"
+        "# above zero rather than at it. The rungs are kept as the record of a\n"
+        "# diagnostic built on a wrong premise. The pooling width, the ramp and\n"
+        "# the ranking were each matched in turn and the aggregate stayed in the\n"
+        "# 2 to 8 band hidden and 12 to 21 visible throughout, which is what a\n"
+        "# blinded mask diluted by 24 clean documents predicts and no policy\n"
+        "# parameter does. Its one real finding is\n"
         "# the SnapKV ladder, which is uniform at every rung and therefore sound:\n"
         "# width 5 to 7 is worth 3.2 points and the head-averaged ranking with\n"
         "# pinned sinks is worth the remaining 11.8. raggedfix2 rebuilds the\n"
-        "# PyramidKV rungs on a corrected mask.\n")
+        "# PyramidKV rungs on a corrected mask; it is queued, not yet run.\n")
 
     # 2. the gap
     out.write("\n" + "=" * 78 + "\n")
@@ -796,7 +848,7 @@ def main(argv):
 
     out.write("\n# Every measured gap here, sorted, with its taxonomy level "
               "beside it. Every level\n# except the two marked + is the one "
-              "Table 5 of the article already published,\n# so it cannot have "
+              "Table 6 of the article already published,\n# so it cannot have "
               "been chosen to fit the number beside it. The two marked + were\n"
               "# assigned after these runs, from the rule each applies and not "
               "from its result.\n")
@@ -823,12 +875,19 @@ def main(argv):
                   "below)\n" % (d[0], d[1], d[2], NICE[m], impl))
     for g, m, impl, d in sorted(sortable):
         star = "*" if (d[1] > 0 or d[2] < 0) else " "
-        out.write("%s %+6.1f [%+6.1f, %+6.1f]  %-18s %-10s level %d%s (%s)\n"
+        out.write("%s %+6.1f [%+6.1f, %+6.1f]  %-18s %-10s level %d%s (%s)%s\n"
                   % (star, d[0], d[1], d[2], NICE[m], impl, LEVEL[m],
                      "+" if m in AFTER_THE_FACT else " ",
-                     LEVEL_NAME[LEVEL[m]]))
+                     LEVEL_NAME[LEVEL[m]],
+                     "  UNQUANTIFIED (eager leak)"
+                     if (impl, m) in eager_cells else ""))
     out.write("# * marks an interval that excludes zero. + marks a level "
-              "assigned after the runs.\n")
+              "assigned after the runs.\n"
+              "# A cell marked UNQUANTIFIED is a ragged policy under eager: the\n"
+              "# cached positions were attendable but the causal block over the\n"
+              "# question was lost, so the figure is provisional. It is counted\n"
+              "# below, because it is the article's own measurement and is not\n"
+              "# withdrawn, but the counts that depend on it are flagged.\n")
 
     lv = {k: [g for g, m, _i, _d in sortable if LEVEL[m] == k] for k in (0, 1, 2)}
     out.write("\n")
@@ -865,6 +924,14 @@ def main(argv):
     out.write("so the level bounds the gap from above when it is 1, and does "
               "not predict it when it is 2:\nreading attention a query produced "
               "is necessary for a large gap here and not sufficient.\n")
+    unq = [(g, m, i) for g, m, i, _d in sortable if (i, m) in eager_cells]
+    if unq:
+        out.write("\n# Of the measurements counted above, %d are unquantified "
+                  "(ragged policy, eager leak):\n#   %s\n# The bound itself is "
+                  "set by a policy with no such caveat, so it does not move with "
+                  "them.\n"
+                  % (len(unq), ", ".join("%s (%s, %+.1f)" % (NICE[m], i, g)
+                                         for g, m, i in unq)))
 
     # 4. what cannot be closed
     out.write("\n" + "=" * 78 + "\n")

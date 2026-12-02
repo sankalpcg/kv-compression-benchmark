@@ -69,7 +69,7 @@ authors'. What the arms decide is whether the two implementations disagree
 about the method or about two numbers inside it, and the paper reports whichever
 it turns out to be. A matched arm that agrees is evidence the harness implements
 the family correctly; it is not evidence that this harness's choice of beta is
-the better one, and the departure stands in Section 7.2's list either way.
+the better one, and the departure stands in Section 7.5's list either way.
 
 Row-level agreement is reported alongside the macro score, because a macro
 average over thirteen tasks and ten trials is too coarse to call a reproduction:

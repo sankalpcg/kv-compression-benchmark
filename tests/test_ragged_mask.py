@@ -33,11 +33,14 @@ supplies. It is false of the boolean mask sdpa supplies, where False means
 masked, so the patch told every layer shorter than the longest to attend to
 nothing. The failure was silent in three separate ways: a fully masked row
 returns zeros rather than NaN, so check_finite never fired; the run completed
-and wrote plausible-looking rows; and the damage fell only on PyramidKV, the
-only ragged policy, and only under sdpa, so every other arm of every run
-agreed. It cost a published comparison -- PyramidKV read 7.7 on the sdpa runs
-against 52.7 on the eager ones, and the gap was nearly attributed to the
-library being compared against.
+and wrote plausible-looking rows; and the severe form fell only on PyramidKV
+under sdpa, the one ragged policy the sdpa stages run, so every other arm of
+every run agreed. PyramidKV is not the only ragged policy: BUZZ is ragged too,
+and under eager both of them lost the causal block over the question. It cost a published comparison -- PyramidKV read 7.7 on the sdpa runs,
+and the gap was nearly attributed to the library being compared against. The
+eager figure is not a clean reference either: there the same rebuild erased the
+causal block over the question, which touches PyramidKV and BUZZ alike and has
+not been quantified.
 
 The property under test is dtype semantics, not kernels, so a small model on
 CPU exercises the same logic and costs no GPU quota.
@@ -70,6 +73,7 @@ def keep_idx(b):
 
 
 MASK_ERRORS = []
+MASKS_CHECKED = {}   # impl -> how many layer masks were really compared
 
 
 def install_truth_check(model, impl):
@@ -100,6 +104,7 @@ def install_truth_check(model, impl):
                     except Exception:
                         past = q = None
                     if past is not None and am.dim() == 4:
+                        MASKS_CHECKED[impl] = MASKS_CHECKED.get(impl, 0) + 1
                         want = past + q
                         if am.shape[-1] != want:
                             MASK_ERRORS.append(
@@ -223,6 +228,13 @@ def main():
             failures.append("... and %d more mask errors" % (len(MASK_ERRORS) - 12))
     else:
         print("mask ground truth: every resized mask matched c <= past + j")
+
+    # A truth check that silently skipped every layer would pass vacuously: its
+    # own pre-read sits in a try/except. Require that masks were compared.
+    for impl in ("eager", "sdpa"):
+        if MASKS_CHECKED.get(impl, 0) == 0:
+            failures.append("no %s mask was ever compared against the truth" % impl)
+    print("masks compared: %s" % MASKS_CHECKED)
 
     # Both dtypes must have been seen. Requiring the set to be non-empty is not
     # enough: if sdpa silently fell back to eager, only float would appear and

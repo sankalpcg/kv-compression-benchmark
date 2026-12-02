@@ -158,9 +158,23 @@ whole sequence, and one per value token across the whole head. KIVI quantises
 in groups of thirty-two. At eight and five bits that barely matters; at two it
 does, and `tests/test_kivi_group.py` measures roughly a sixfold difference in
 reconstruction error on a key tensor with the channel outliers KIVI targets.
-Every committed KIVI result was produced with `KIVI_GROUP=0`, the ungrouped
-setting, so the two-bit numbers describe that quantiser and not the published
-method. Set `KIVI_GROUP=32` to measure the grouped format.
+Every KIVI result in the main tables was produced with `KIVI_GROUP=0`, the
+ungrouped setting, so the two-bit numbers there describe that quantiser and not
+the published method.
+
+`KIVI_GROUP=32` did not measure the grouped format until recently, and the
+`*-kivigroup32` result sets predate the fix. `_fake_quant` collapsed to a single
+group whenever the group size did not divide the axis it was given. Keys are
+grouped along the sequence over `S - RECENT` positions, which is a multiple of
+32 for one prompt length in 32, so the keys were quantised ungrouped on 125, 119
+and 129 of the 130 prompts at 4k, 8k and 16k; values group along `head_dim`,
+which 32 divides, so they were grouped throughout. That fallback is now a
+`ValueError`, and `quantise_cache` hands the quantiser a whole number of groups
+and leaves the remainder in the full-precision residual, which is how KIVI
+splits the cache. The residual therefore holds `RECENT` to `RECENT + 31` tokens
+rather than exactly `RECENT`; KIVI's own ablation sweeps the residual length
+over 32, 64, 96 and 128 and reports no consistent trend. The `*-kivigroup32-fixed`
+sets are the re-measurement.
 
 ## Hardware notes
 

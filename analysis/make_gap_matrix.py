@@ -11,6 +11,10 @@ the bootstrap that produced them.
     python make_gap_matrix.py > gap_matrix.tex
 """
 import re, io, sys, os
+try:
+    from ragged_note import banner as _ragged_banner
+except ImportError:
+    from analysis.ragged_note import banner as _ragged_banner
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPORTS = os.path.join(os.path.dirname(HERE), "reports")
@@ -128,4 +132,5 @@ for r in ROWS:
 o.append(r"\botrule")
 o.append(r"\end{tabular}")
 o.append(r"\end{table}")
+_ragged_banner(sys.stdout, arm="eager", c="%")
 print("\n".join(o))

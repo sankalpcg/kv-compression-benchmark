@@ -57,6 +57,10 @@ import json
 import os
 import re
 import sys
+try:
+    from ragged_note import banner as _ragged_banner
+except ImportError:
+    from analysis.ragged_note import banner as _ragged_banner
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -161,6 +165,7 @@ def main(argv):
     from transformers import AutoTokenizer
 
     out = sys.stdout
+    _ragged_banner(out, arm="eager")
     out.write("# What a wrong answer looks like on RULER's needle tasks\n")
     out.write("# correct | partial | abstained | corrupted | wrong type | "
               "invented | other\n")

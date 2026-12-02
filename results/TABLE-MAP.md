@@ -1,3 +1,69 @@
+## What check_intervals.py does and does not verify
+
+The three scripts live in `paper-checks/`, with the manuscript directory
+given by `KAIS_TEX_DIR`.
+
+It covers every table that reports a measurement, in three ways. Interval
+tables are compared cell by cell against the report that produced them. The
+gap matrix and the four plain-number RULER tables are regenerated from the
+result sets and compared whole. Three further point tables are compared
+against their reports. A clean run is 740 cells.
+
+The four RULER tables were added on 2026-12-02, after all four were found
+still carrying the PyramidKV and BUZZ rows from before the attention-mask
+correction. They print a bare number per cell, so neither the interval pass
+nor the point-table pass reached them, and nothing else did either. The
+mistake was invisible by eye because every other row in each of them was
+right.
+
+They are checked by regenerating, which fixes the file list they come from:
+
+    python analysis/make_ruler_table.py \
+        results/ruler-llama-8b-4k-qhidden-part1/results.jsonl \
+        results/ruler-llama-8b-4k-qhidden-part2/results.jsonl \
+        results/ruler-llama-8b-4k-qvisible/results.jsonl \
+        results/ruler-llama-8b-4k-qvisible-baseline-only/results.jsonl \
+        results/ruler-qwen-3b-4k-qhidden/results.jsonl \
+        results/ruler-qwen-3b-4k-qvisible/results.jsonl
+
+The first two files alone produce Tables 10 and 11. The other four are what
+make the generator also emit S4 and S7: `tab:rulercond` needs both
+query-visibility conditions and `tab:rulermodel` needs a second model family.
+Meta-Llama-3.2-3B is left out on purpose -- it was run here in both conditions,
+but adding it gives `tab:rulermodel` a third model group, and that table is
+about a change of architecture and tokeniser rather than of scale within one
+family.
+
+Cells are compared as text rather than as numbers, because a bold marker is a
+claim: it says this is the best non-uncompressed score in the row. When BUZZ
+rose from 50 to 60 on QA-2 it became a joint best and the marker had to move,
+which a float comparison would have passed in silence. Both kinds of error are
+mutation-tested.
+
+What is still unchecked is running prose. Eleven stale numbers were found
+there by hand on the same day, one of them in the abstract. A clean checker
+run means every tabled cell agrees with the data, not that every number in the
+article does.
+
+## A note on the released result files, added 2026-12-02
+
+The PyramidKV and BUZZ rows at the 20 per cent budget were re-measured on a
+corrected attention mask and written back INTO the sets they replace, in place,
+rather than released as separate files. That keeps the other seven policies'
+rows in those sets untouched and lets every table regenerate without rewiring,
+and it was done only after checking per set that the policies which never reach
+the mask resize still score identically: zero mismatches everywhere except the
+Llama-3.2-3B sets, where 2 to 4 anchor cells in 260 differ from generation-level
+nondeterminism recorded in their notes.
+
+The consequence worth knowing: a path under `results/` does not on its own
+identify a version of the data. A copy taken before `v1.2-maskfix` carries
+the superseded rows under the same filenames. Commit `cb15f8d` is the state
+the original measurements were made in and reproduces the superseded
+figures, `d6478ba` is the mask correction, and `v1.2-maskfix` reproduces the
+figures in the article. Every set's `index.json` entry records whether its
+rows were produced under the corrected mask.
+
 # Which result files produce which table
 
 Every table in the article that reports a measurement, mapped to the result
@@ -57,10 +123,10 @@ policy over the eight needle tasks.
 
 | Table | Result sets |
 | --- | --- |
-| S4 `tab:rulermodel` | every `ruler-*-qhidden*` set |
+| S4 `tab:rulermodel` | the six 4k sets listed above, both model families |
 | S5 `tab:rulerci-llama318b-8k` | `ruler-llama-8b-8k-qhidden-b20`, `ruler-llama-8b-8k-qhidden-b10-50`, `ruler-llama-8b-8k-qvisible` |
 | S6 `tab:rulerci-llama318b-16k` | `ruler-llama-8b-16k-qhidden-b20`, `-b10-50`, `ruler-llama-8b-16k-qvisible` |
-| S7 `tab:rulercond` | the qhidden and qvisible sets at every cell |
+| S7 `tab:rulercond` | the same six, both query-visibility conditions |
 | S8 `tab:rulerci-qwen253b-4k` | `ruler-qwen-3b-4k-qhidden`, `-qvisible` |
 | S9 `tab:rulerci-qwen253b-8k` | `ruler-qwen-3b-8k-qhidden`, `-qvisible` |
 | S10 `tab:rulerci-qwen253b-16k` | `ruler-qwen-3b-16k-qhidden`, `-qvisible` |
@@ -92,8 +158,12 @@ surveyed literature. Table 6 lists the policy parameters and is written from
 
 ## The KIVI group-size re-run
 
-`ruler-llama-8b-{4k,8k,16k}-qhidden-kivigroup32` are KIVI at the group size its
-paper specifies, `KIVI_GROUP=32`. Every other committed KIVI row used the
+`ruler-llama-8b-{4k,8k,16k}-qhidden-kivigroup32` were run with `KIVI_GROUP=32`
+but do NOT measure the grouped format: `_fake_quant` collapsed to one group
+whenever the group size did not divide the axis, and the keys are grouped along
+the sequence, so the fallback fired on 125, 119 and 129 of the 130 prompts. The
+values group along `head_dim`, which 32 divides, so those rows compare
+value-wise grouping against none. `*-kivigroup32-fixed` supersedes them. Every other committed KIVI row used the
 ungrouped default, and every table labels those rows `KIVI (ungrouped)` for
 that reason; the label is set in `analysis/bootstrap_ci.py`,
 `make_ruler_table.py`, `make_table.py` and `make_gap_matrix.py`, so a
@@ -169,7 +239,7 @@ seven of them. Over the eviction policies alone it separates in all nine. Table
 
 ## The reference-implementation check
 
-Four result sets carry selections made by NVIDIA's kvpress 0.5.5 rather than by
+Six result sets carry selections made by NVIDIA's kvpress 0.5.5 rather than by
 this harness, on the same documents and through the same prompts, decode loop
 and scorer. They answer whether a policy scores here where an independent
 implementation scores it.
@@ -179,14 +249,16 @@ implementation scores it.
 | Set | What it holds |
 | --- | --- |
 | `ruler-llama-8b-4k-kvpress` | the six policies both implement, at a fifth of the cache |
+| `ruler-llama-8b-4k-kvpress-maskfixed` | SnapKV and PyramidKV re-run on the CORRECTED ragged mask. SnapKV returns 42.3/76.3, matching the first set to the decimal, which anchors the comparison; on that anchor kvpress PyramidKV reads 39.0 qhidden, not the 7.7 the broken mask produced. Supersedes the PyramidKV rows of the default-config arms (`kvpress`, `-recheck`) only; the `-matched` kernel-7 arms and the `-nopool` kernel-1 arm stay blinded and un-re-measured |
 | `ruler-llama-8b-4k-kvpress-more` | ChunkKV, Knorm and ExpectedAttention, which this harness has no counterpart to |
 | `ruler-llama-8b-4k-kvpress-recheck` | PyramidKV repeated with the ragged-cache accounting corrected; reproduces the first set row for row, generated text included, which shows determinism and not correctness |
-| `ruler-llama-8b-4k-kvpress-nopool` | SnapKV and PyramidKV with kvpress's score pooling off (`kernel_size=1`); it rules pooling out for SnapKV, and its PyramidKV arm is invalid |
-| `ruler-llama-8b-4k-kvpress-matched` | the attribution ladder at `kernel_size=7`; its SnapKV arms close the disagreement to 0.1 points, its PyramidKV arms are invalid |
+| `ruler-llama-8b-4k-kvpress-nopool` | SnapKV and PyramidKV with kvpress's score pooling off (`kernel_size=1`); its PyramidKV arm is invalid, and for SnapKV it is weak evidence FOR the pooling width, not against it: kernel 1 moves further from this harness, and kernel 7 recovers 3.2 points |
+| `ruler-llama-8b-4k-kvpress-matched` | the attribution ladder at `kernel_size=7`; its SnapKV arms close the disagreement to 0.1 points, its ragged PyramidKV arms are invalid |
 | `ruler-llama-8b-4k-ragged-control` | this harness's own selection on the library kvpress pins; built before the mask was fixed, so it is a determinism check and not a clean control |
 
-**PyramidKV rows in the four kvpress sets above are not measurements of the
-policy.** They ran under `ATTN_IMPL=sdpa`, where the mask this harness
+**Ragged PyramidKV rows in the four kvpress sets above are not measurements of
+the policy.** The 24 documents per condition where beta=20 abandons the pyramid
+keep a uniform budget, never reach the resize, and are sound. They ran under `ATTN_IMPL=sdpa`, where the mask this harness
 substituted for a ragged cache meant attend-nowhere, so every layer shorter
 than the longest attended to nothing. No other policy leaves a ragged cache
 under kvpress, so no other row is touched. See
