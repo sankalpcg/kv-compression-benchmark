@@ -38,11 +38,11 @@ Llama-3.2-3B-Instruct
   StreamingLLM             32.4 [ 29.5, 35.3]
   H2O                      33.8 [ 31.8, 35.9]
   SnapKV                   41.5 [ 38.9, 44.1]
-  PyramidKV                38.2 [ 35.6, 40.7]
+  PyramidKV                38.6 [ 36.0, 41.3]
   TOVA                     55.3 [ 53.2, 57.4]
   KeyDiff                  62.0 [ 60.2, 63.9]
   Value-aware              35.3 [ 33.2, 37.4]
-  BUZZ                     22.1 [ 20.0, 24.3]
+  BUZZ                     24.4 [ 22.4, 26.5]
   KIVI (ungrouped)         90.6 [ 88.8, 92.3]
 
 ==============================================================================
@@ -53,23 +53,23 @@ PAIRED CONTRASTS
   KeyDiff - TOVA (best other eviction) @ 20%               +6.7 [  +4.2,  +9.2] p=0.0001 SEPARATES
 
 ### Llama-3.2-3B-Instruct: is BUZZ last?
-  StreamingLLM (2nd worst) - BUZZ @ 20%                   +10.3 [  +6.8, +13.8] p=0.0001 SEPARATES
+  StreamingLLM (2nd worst) - BUZZ @ 20%                    +8.0 [  +4.5, +11.4] p=0.0001 SEPARATES
 
 ### Llama-3.2-3B-Instruct: quantisation against the best eviction policy
   KIVI - KeyDiff @ 20%                                    +28.6 [ +26.3, +30.9] p=0.0001 SEPARATES
 
 ### Llama-3.2-3B-Instruct: SnapKV against PyramidKV
-  SnapKV - PyramidKV @ 20%                                 +3.3 [  +1.4,  +5.2] p=0.0004 SEPARATES
+  SnapKV - PyramidKV @ 20%                                 +2.8 [  +1.0,  +4.7] p=0.0020 SEPARATES
 
 ### Llama-3.2-3B-Instruct: query visible minus query hidden
   StreamingLLM @ 20%                                       +5.0 [  +3.2,  +6.7] p=0.0001 SEPARATES
   H2O @ 20%                                                +2.2 [  +0.7,  +3.8] p=0.0038 SEPARATES
   SnapKV @ 20%                                            +34.4 [ +31.5, +37.3] p=0.0001 SEPARATES
-  PyramidKV @ 20%                                         +33.8 [ +30.7, +36.8] p=0.0001 SEPARATES
+  PyramidKV @ 20%                                         +32.5 [ +29.4, +35.6] p=0.0001 SEPARATES
   TOVA @ 20%                                              +13.6 [ +11.0, +16.2] p=0.0001 SEPARATES
   KeyDiff @ 20%                                            +3.4 [  +1.7,  +5.3] p=0.0004 SEPARATES
   Value-aware @ 20%                                        +1.7 [  +0.2,  +3.2] p=0.0238 SEPARATES
-  BUZZ @ 20%                                               +5.7 [  +3.1,  +8.3] p=0.0001 SEPARATES
+  BUZZ @ 20%                                               +4.4 [  +2.2,  +6.8] p=0.0001 SEPARATES
   KIVI (ungrouped) @ 20%                                   +1.1 [  -0.1,  +2.3] p=0.0706 not separated
   Full cache (control) @ 100%                              -0.1 <- uncompressed baseline, reordering effect only
 
@@ -88,11 +88,11 @@ Full cache (no compression) & \multicolumn{1}{c}{93.1 (91.5--94.5)} \\
 StreamingLLM & 32.4 (29.5--35.3) \\
 H2O & 33.8 (31.8--35.9) \\
 SnapKV & 41.5 (38.9--44.1) \\
-PyramidKV & 38.2 (35.6--40.7) \\
+PyramidKV & 38.6 (36.0--41.3) \\
 TOVA & 55.3 (53.2--57.4) \\
 KeyDiff & 62.0 (60.2--63.9) \\
 Value-aware & 35.3 (33.2--37.4) \\
-BUZZ & 22.1 (20.0--24.3) \\
+BUZZ & 24.4 (22.4--26.5) \\
 KIVI (ungrouped) & 90.6 (88.8--92.3) \\
 \botrule
 \end{tabular}

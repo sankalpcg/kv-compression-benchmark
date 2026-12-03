@@ -40,6 +40,14 @@ rose from 50 to 60 on QA-2 it became a joint best and the marker had to move,
 which a float comparison would have passed in silence. Both kinds of error are
 mutation-tested.
 
+Two reports are produced by their own scripts rather than by
+`regen_reports.py`, and on 2026-12-03 both were found stale: they had
+never been regenerated after the PyramidKV and BUZZ rows were replaced in
+place. `analysis/failure_modes.py` feeds Table 19 and the needle-
+substitution rates; `analysis/cost_constants.py` feeds Table 4 and the
+within-cell ratio spread. Run both by hand after any result set changes.
+A full `regen_reports.py` pass leaves them untouched and tells you nothing.
+
 What is still unchecked is running prose. Eleven stale numbers were found
 there by hand on the same day, one of them in the abstract. A clean checker
 run means every tabled cell agrees with the data, not that every number in the
@@ -53,8 +61,11 @@ rather than released as separate files. That keeps the other seven policies'
 rows in those sets untouched and lets every table regenerate without rewiring,
 and it was done only after checking per set that the policies which never reach
 the mask resize still score identically: zero mismatches everywhere except the
-Llama-3.2-3B sets, where 2 to 4 anchor cells in 260 differ from generation-level
-nondeterminism recorded in their notes.
+Llama-3.2-3B sets, whose generations are not reproducible run to run. There 2 to
+4 anchor cells in 260 differ at ten samples per task, and at fifty the anchors
+score identically on 642 and 623 of 650 and return the identical string on 592
+and 497, so a merge on that model has to report the anchor agreement rather
+than assert it.
 
 The consequence worth knowing: a path under `results/` does not on its own
 identify a version of the data. A copy taken before `v1.2-maskfix` carries

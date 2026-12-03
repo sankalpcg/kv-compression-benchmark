@@ -401,12 +401,30 @@
   "model": "unsloth/Llama-3.2-3B-Instruct",
   "nominal_tokens": 4096,
   "note": "Fifty-trial replication of the 3B 4k cell. Its qhidden half is the sample behind Table 19, the failure-mode classification, at n=400 per policy over the eight needle tasks. RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
+  "ragged_mask": "CORRECTED for PyramidKV and BUZZ -- those rows were re-measured on the fixed patch and written back in place from ruler-llama-3b-4k-qhidden-b20-n50-maskfixed; the other eight policies never reach the mask resize and are the original rows",
   "ratios": [
    0.2,
    1.0
   ],
   "rows": 6500,
   "samples": 650,
+  "taskset": "ruler"
+ },
+ "ruler-llama-3b-4k-qhidden-b20-n50-maskfixed": {
+  "conditions": [
+   "qhidden"
+  ],
+  "methods": 4,
+  "model": "unsloth/Llama-3.2-3B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "RULER at 4,096 tokens, fifty samples per task, question held outside the compressed region, on the CORRECTED ragged mask. Full, SnapKV, PyramidKV and BUZZ at a fifth of the cache. Its PyramidKV and BUZZ rows are merged into ruler-llama-3b-4k-qhidden-b20-n50; full and SnapKV are anchors and are not merged.",
+  "ragged_mask": "CORRECTED -- this set used the fixed patch",
+  "ratios": [
+   0.2,
+   1.0
+  ],
+  "rows": 2600,
+  "samples": 50,
   "taskset": "ruler"
  },
  "ruler-llama-3b-4k-qvisible": {
@@ -443,6 +461,7 @@
   "model": "unsloth/Llama-3.2-3B-Instruct",
   "nominal_tokens": 4096,
   "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
+  "ragged_mask": "CORRECTED for PyramidKV and BUZZ -- those rows were re-measured on the fixed patch and written back in place from ruler-llama-3b-4k-qvisible-b20-n50-maskfixed; the other eight policies never reach the mask resize and are the original rows",
   "ratios": [
    0.2,
    1.0
@@ -458,7 +477,7 @@
   "methods": 4,
   "model": "unsloth/Llama-3.2-3B-Instruct",
   "nominal_tokens": 4096,
-  "note": "RULER at 4,096 tokens, fifty samples per task, question inside the compressed region, on the CORRECTED ragged mask. HALF A PAIR: the qhidden half is not measured yet, so this set cannot on its own replace the fifty-sample figures of Section 7.6.6, which still come from the pre-correction run and are caveated there. Full, SnapKV, PyramidKV and BUZZ at a fifth of the cache.",
+  "note": "RULER at 4,096 tokens, fifty samples per task, question inside the compressed region, on the CORRECTED ragged mask. Its PyramidKV and BUZZ rows are merged into ruler-llama-3b-4k-qvisible-b20-n50; full and SnapKV are anchors and are not merged. Paired with ruler-llama-3b-4k-qhidden-b20-n50-maskfixed, which completes the cell, so Section 7.6.6 no longer sets a corrected cell against an uncorrected one.",
   "ragged_mask": "CORRECTED -- this set used the fixed patch",
   "ratios": [
    0.2,

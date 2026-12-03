@@ -1,3 +1,32 @@
+# ======================================================================
+# PROVENANCE: the ragged-cache attention mask
+# ======================================================================
+# Only PyramidKV and BUZZ leave a ragged cache. Every other policy below
+# keeps a uniform cache, never reaches the mask resize, and is unaffected.
+#
+# eager rows (every stage outside kvpress, including these): cached
+# positions were masked correctly, but the rebuild erased the causal
+# block over the forwarded question suffix. Re-measured since:
+#   The size DEPENDS ON THE CONFIGURATION and must not be assumed small.
+#   The rebuild erased the causal block over the forwarded question, so
+#   the cost scales with how long that question is. Measured by
+#   re-running the identical cell on the corrected patch, with full and
+#   SnapKV as anchors because they keep a uniform cache and never reach
+#   the resize: on RULER at 4,096 tokens the anchors came back identical
+#   on 260 of 260 generations each and PyramidKV moved 52.7 to 52.3, a
+#   paired -0.33 with a 95 per cent interval of [-2.60, +1.60]. On
+#   LooGLE shortdep_qa at 16,384 tokens, where the questions are far
+#   longer, the anchors were again identical on 100 of 100 each but
+#   PyramidKV moved 33.7 to 24.8 and BUZZ 6.5 to 2.5. Eight points, not
+#   a third of one. Treat every un-re-measured PyramidKV or BUZZ cell as
+#   carrying an unknown error of up to that order until its own A/B
+#   exists.
+#
+# Sets re-measured on the corrected patch carry ragged_mask in
+# results/index.json and are named *-maskfixed. A PyramidKV or BUZZ cell
+# drawn from any other set predates the fix, and the size of the error
+# there is not known without its own A/B.
+# ======================================================================
 # What a wrong answer looks like on RULER's needle tasks
 # correct | partial | abstained | corrupted | wrong type | invented | other
 # 'partial' is 0 < score < 1, which only the multi-value and multi-query tasks
@@ -10,11 +39,11 @@
 ## Llama-3.1-8B 8k qhidden  (Meta-Llama-3.1-8B-Instruct, 8192 tokens, 800 needle rows, 10 trials/task)
 method          correct  partial  abstained  corrupted  wrong type  invented   other
 full              100.0      0.0        0.0        0.0         0.0       0.0     0.0   (n=80)
-buzz                3.8     11.2       42.5        0.0        25.0      10.0     7.5   (n=80)
+buzz                6.2     10.0       43.8        3.8        21.2       7.5     7.5   (n=80)
 h2o                17.5     16.2       12.5       15.0        16.2      18.8     3.8   (n=80)
 keydiff            71.2      6.2        2.5        0.0         2.5       8.8     8.8   (n=80)
 kivi               98.8      0.0        0.0        0.0         0.0       0.0     1.2   (n=80)
-pyramidkv          25.0     11.2       22.5        1.2        13.8      18.8     7.5   (n=80)
+pyramidkv          25.0     12.5       27.5        0.0        15.0      12.5     7.5   (n=80)
 snapkv             23.8     15.0       35.0        5.0         6.2       7.5     7.5   (n=80)
 streamingllm       13.8     10.0       71.2        0.0         3.8       0.0     1.2   (n=80)
 tova               67.5      0.0       15.0        2.5         0.0      12.5     2.5   (n=80)
@@ -27,7 +56,7 @@ buzz            16.7% of 30 wrong rows  (30 of 30 multi-key rows were wrong)
 h2o              7.7% of 26 wrong rows  (26 of 30 multi-key rows were wrong)
 keydiff         22.2% of 18 wrong rows  (18 of 30 multi-key rows were wrong)
 kivi           100.0% of 1 wrong rows  (1 of 30 multi-key rows were wrong)
-pyramidkv       26.9% of 26 wrong rows  (26 of 30 multi-key rows were wrong)
+pyramidkv       23.1% of 26 wrong rows  (26 of 30 multi-key rows were wrong)
 snapkv          22.2% of 27 wrong rows  (27 of 30 multi-key rows were wrong)
 streamingllm    12.5% of 24 wrong rows  (24 of 30 multi-key rows were wrong)
 tova             0.0% of 20 wrong rows  (20 of 30 multi-key rows were wrong)
@@ -37,11 +66,11 @@ valueaware      11.5% of 26 wrong rows  (26 of 30 multi-key rows were wrong)
 ## Llama-3.1-8B 8k qvisible  (Meta-Llama-3.1-8B-Instruct, 8192 tokens, 800 needle rows, 10 trials/task)
 method          correct  partial  abstained  corrupted  wrong type  invented   other
 full              100.0      0.0        0.0        0.0         0.0       0.0     0.0   (n=80)
-buzz               15.0     10.0        8.8        3.8        35.0      20.0     7.5   (n=80)
+buzz               13.8      8.8       11.2        3.8        33.8      20.0     8.8   (n=80)
 h2o                17.5     17.5        5.0       13.8        17.5      27.5     1.2   (n=80)
 keydiff            73.8      5.0        0.0        1.2         0.0      18.8     1.2   (n=80)
 kivi              100.0      0.0        0.0        0.0         0.0       0.0     0.0   (n=80)
-pyramidkv          78.8      0.0        0.0       12.5         0.0       8.8     0.0   (n=80)
+pyramidkv          78.8      0.0        0.0       11.2         0.0      10.0     0.0   (n=80)
 snapkv             78.8      0.0        0.0       12.5         0.0       8.8     0.0   (n=80)
 streamingllm       13.8     10.0       11.2        0.0        42.5       0.0    22.5   (n=80)
 tova               86.2      1.2        0.0        1.2         0.0      11.2     0.0   (n=80)
@@ -50,7 +79,7 @@ valueaware         17.5     15.0        7.5       15.0        17.5      27.5    
 # Another needle, over the three multi-key tasks only (the only ones that hide an
 # unasked needle). Share of that subset's WRONG rows that returned one:
 full            no wrong rows among 30
-buzz            19.2% of 26 wrong rows  (26 of 30 multi-key rows were wrong)
+buzz            26.9% of 26 wrong rows  (26 of 30 multi-key rows were wrong)
 h2o              3.8% of 26 wrong rows  (26 of 30 multi-key rows were wrong)
 keydiff          5.9% of 17 wrong rows  (17 of 30 multi-key rows were wrong)
 kivi            no wrong rows among 30
@@ -64,11 +93,11 @@ valueaware       0.0% of 26 wrong rows  (26 of 30 multi-key rows were wrong)
 ## Llama-3.1-8B 16k qhidden  (Meta-Llama-3.1-8B-Instruct, 16384 tokens, 800 needle rows, 10 trials/task)
 method          correct  partial  abstained  corrupted  wrong type  invented   other
 full               98.8      1.2        0.0        0.0         0.0       0.0     0.0   (n=80)
-buzz               12.5      8.8       27.5        2.5        31.2       7.5    10.0   (n=80)
+buzz               13.8      7.5       25.0        5.0        25.0      16.2     7.5   (n=80)
 h2o                17.5     16.2        7.5        7.5        20.0      25.0     6.2   (n=80)
 keydiff            61.2     11.2        0.0        1.2         0.0      16.2    10.0   (n=80)
 kivi               97.5      0.0        0.0        1.2         0.0       0.0     1.2   (n=80)
-pyramidkv          42.5     18.8        3.8        0.0         3.8      20.0    11.2   (n=80)
+pyramidkv          45.0     17.5       11.2        1.2         5.0      11.2     8.8   (n=80)
 snapkv             50.0     15.0       15.0        1.2         3.8       7.5     7.5   (n=80)
 streamingllm       18.8     16.2       51.2        0.0        11.2       1.2     1.2   (n=80)
 tova               63.8      1.2       10.0       10.0         1.2      10.0     3.8   (n=80)
@@ -77,11 +106,11 @@ valueaware         17.5     21.2        3.8        6.2        15.0      26.2    
 # Another needle, over the three multi-key tasks only (the only ones that hide an
 # unasked needle). Share of that subset's WRONG rows that returned one:
 full            no wrong rows among 30
-buzz            26.9% of 26 wrong rows  (26 of 30 multi-key rows were wrong)
+buzz            19.2% of 26 wrong rows  (26 of 30 multi-key rows were wrong)
 h2o             19.2% of 26 wrong rows  (26 of 30 multi-key rows were wrong)
 keydiff         28.6% of 21 wrong rows  (21 of 30 multi-key rows were wrong)
 kivi            50.0% of 2 wrong rows  (2 of 30 multi-key rows were wrong)
-pyramidkv       23.8% of 21 wrong rows  (21 of 30 multi-key rows were wrong)
+pyramidkv       30.0% of 20 wrong rows  (20 of 30 multi-key rows were wrong)
 snapkv          31.6% of 19 wrong rows  (19 of 30 multi-key rows were wrong)
 streamingllm     8.3% of 24 wrong rows  (24 of 30 multi-key rows were wrong)
 tova            10.5% of 19 wrong rows  (19 of 30 multi-key rows were wrong)
@@ -118,11 +147,11 @@ valueaware      25.0% of 28 wrong rows  (28 of 30 multi-key rows were wrong)
 ## Llama-3.2-3B 4k qhidden  (Llama-3.2-3B-Instruct, 4096 tokens, 4000 needle rows, 50 trials/task)
 method          correct  partial  abstained  corrupted  wrong type  invented   other
 full               99.8      0.0        0.0        0.0         0.2       0.0     0.0   (n=400)
-buzz                7.5      6.8       30.5        1.8        34.0      10.2     9.2   (n=400)
+buzz                6.8      6.2       51.5        1.0        26.5       5.5     2.5   (n=400)
 h2o                17.2     13.0       38.8        9.0        11.8       8.0     2.2   (n=400)
 keydiff            64.8      7.2       20.0        0.5         1.2       1.8     4.5   (n=400)
 kivi               97.0      1.8        0.0        0.5         0.5       0.0     0.2   (n=400)
-pyramidkv          25.0     15.2       19.5        2.0        14.2      10.8    13.2   (n=400)
+pyramidkv          25.5     15.0       36.0        2.5        14.2       2.8     4.0   (n=400)
 snapkv             26.2     14.2       43.5        2.2         9.2       2.8     1.8   (n=400)
 streamingllm       18.8     15.8       48.5        0.0        15.2       0.0     1.8   (n=400)
 tova               51.0      9.0       18.0        2.5         2.2      15.8     1.5   (n=400)
@@ -131,11 +160,11 @@ valueaware         18.2     14.8       38.5        8.2         9.0       9.2    
 # Another needle, over the three multi-key tasks only (the only ones that hide an
 # unasked needle). Share of that subset's WRONG rows that returned one:
 full            no wrong rows among 150
-buzz            15.5% of 148 wrong rows  (148 of 150 multi-key rows were wrong)
+buzz             5.4% of 149 wrong rows  (149 of 150 multi-key rows were wrong)
 h2o             13.1% of 130 wrong rows  (130 of 150 multi-key rows were wrong)
 keydiff         23.6% of 106 wrong rows  (106 of 150 multi-key rows were wrong)
 kivi           100.0% of 1 wrong rows  (1 of 150 multi-key rows were wrong)
-pyramidkv       38.8% of 129 wrong rows  (129 of 150 multi-key rows were wrong)
+pyramidkv       19.0% of 126 wrong rows  (126 of 150 multi-key rows were wrong)
 snapkv          10.3% of 126 wrong rows  (126 of 150 multi-key rows were wrong)
 streamingllm    13.2% of 114 wrong rows  (114 of 150 multi-key rows were wrong)
 tova             8.9% of 101 wrong rows  (101 of 150 multi-key rows were wrong)
