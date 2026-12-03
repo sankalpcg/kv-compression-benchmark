@@ -43,14 +43,11 @@
    "qhidden",
    "qvisible"
   ],
-  "eager_leak_policies": [
-   "buzz",
-   "pyramidkv"
-  ],
   "methods": 10,
   "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
   "nominal_tokens": 16384,
-  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
+  "note": "",
+  "ragged_mask": "CORRECTED -- the buzz and pyramidkv rows here were re-measured on the fixed patch and merged back into this set in place. Verified against loogle-shortdep_qa-16k-n105-maskfixed: all 420 ragged rows are identical on both score and generated string, keyed on method, condition, task, trial, ratio, kvpress and kivi_group.",
   "ratios": [
    0.2,
    1.0
@@ -393,15 +390,11 @@
   "conditions": [
    "qhidden"
   ],
-  "eager_leak_policies": [
-   "buzz",
-   "pyramidkv"
-  ],
   "methods": 10,
   "model": "unsloth/Llama-3.2-3B-Instruct",
   "nominal_tokens": 4096,
-  "note": "Fifty-trial replication of the 3B 4k cell. Its qhidden half is the sample behind Table 19, the failure-mode classification, at n=400 per policy over the eight needle tasks. RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
-  "ragged_mask": "CORRECTED for PyramidKV and BUZZ -- those rows were re-measured on the fixed patch and written back in place from ruler-llama-3b-4k-qhidden-b20-n50-maskfixed; the other eight policies never reach the mask resize and are the original rows",
+  "note": "Fifty-trial replication of the 3B 4k cell. Its qhidden half is the sample behind Table 19, the failure-mode classification, at n=400 per policy over the eight needle tasks.",
+  "ragged_mask": "CORRECTED -- the buzz and pyramidkv rows here were re-measured on the fixed patch and merged back into this set in place. Verified against ruler-llama-3b-4k-qhidden-b20-n50-maskfixed: all 1300 ragged rows are identical on both score and generated string, keyed on method, condition, task, trial, ratio, kvpress and kivi_group.",
   "ratios": [
    0.2,
    1.0
@@ -453,15 +446,11 @@
   "conditions": [
    "qvisible"
   ],
-  "eager_leak_policies": [
-   "buzz",
-   "pyramidkv"
-  ],
   "methods": 10,
   "model": "unsloth/Llama-3.2-3B-Instruct",
   "nominal_tokens": 4096,
-  "note": " RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
-  "ragged_mask": "CORRECTED for PyramidKV and BUZZ -- those rows were re-measured on the fixed patch and written back in place from ruler-llama-3b-4k-qvisible-b20-n50-maskfixed; the other eight policies never reach the mask resize and are the original rows",
+  "note": "",
+  "ragged_mask": "CORRECTED -- the buzz and pyramidkv rows here were re-measured on the fixed patch and merged back into this set in place. Verified against ruler-llama-3b-4k-qvisible-b20-n50-maskfixed: all 1300 ragged rows are identical on both score and generated string, keyed on method, condition, task, trial, ratio, kvpress and kivi_group.",
   "ratios": [
    0.2,
    1.0
@@ -1036,14 +1025,11 @@
    "qreuse",
    "qsecondvisible"
   ],
-  "eager_leak_policies": [
-   "buzz",
-   "pyramidkv"
-  ],
   "methods": 10,
   "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
   "nominal_tokens": 4096,
-  "note": "The multi-query reuse arm. RULER's multi-key haystacks hide several key-value needles and ask about one, so a second question over the same document exists: qsecondvisible compresses knowing the question it will be asked, qreuse compresses knowing the first and then asks the second, and the two target the same needle at the same budget so their difference is the cost of reuse. qhidden answers the question the sample came with and is a reference level rather than a paired comparator. Section 7.6 reports it; analysis/reuse_ci.py computes it. RAGGED-MASK CAVEAT: this set contains buzz and pyramidkv rows. Those policies leave a cache of differing length per layer, and the mask this harness substituted for one lost the causal block over the question suffix under the eager attention path these runs use. Cached positions stayed attendable, so the rows did not collapse; the size of the effect is unmeasured and they are not withdrawn. See reports/kvpress_fixC_findings.txt.",
+  "note": "The multi-query reuse arm. RULER's multi-key haystacks hide several key-value needles and ask about one, so a second question over the same document exists: qsecondvisible compresses knowing the question it will be asked, qreuse compresses knowing the first and then asks the second, and the two target the same needle at the same budget so their difference is the cost of reuse. qhidden answers the question the sample came with and is a reference level rather than a paired comparator. Section 7.6 reports it; analysis/reuse_ci.py computes it.",
+  "ragged_mask": "CORRECTED -- the buzz and pyramidkv rows here were re-measured on the fixed patch and merged back into this set in place. Verified against ruler-llama-8b-4k-reuse-maskfixed: all 180 ragged rows are identical on both score and generated string, keyed on method, condition, task, trial, ratio, kvpress and kivi_group.",
   "ratios": [
    0.2,
    1.0
