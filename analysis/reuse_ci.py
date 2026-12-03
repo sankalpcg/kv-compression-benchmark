@@ -14,12 +14,24 @@ Three arms, all at the same budget on the same documents:
   qreuse          compress knowing the FIRST question, then ask the second
   qhidden         compress knowing no question, and answer the one asked
 
-`qreuse` and `qsecondvisible` target the same needle, so the difference
-between them is the cost of reuse with depth, task and document held fixed,
-and the bootstrap pairs them on the trial index. `qhidden` answers a different
-question (the one the sample came with), so it is a reference level rather
-than a paired comparator, and it is reported without a contrast against the
-other two.
+A fourth arm supplies the query-agnostic reference for the second question:
+
+  qsecondhidden   compress knowing no question, and answer the SECOND one
+
+All four target the same documents at the same budget, and the three
+second-question arms target the same needle as each other, so each pair of
+them is matched on task, trial, depth and target answer and the bootstrap
+pairs them on the trial index. Both quantities the section claims are
+therefore paired differences:
+
+  gain from visibility   qsecondvisible - qsecondhidden
+  cost of reuse          qreuse         - qsecondvisible
+  net over query-agnostic qreuse        - qsecondhidden
+
+`qhidden` answers the question the sample came with, which is not the question
+the other three answer. It is the condition the rest of Section 7.6 uses, so
+it is reported as a level, but nothing is subtracted from it: a gain read
+against it would compare two different needles.
 """
 import collections
 import io
@@ -40,7 +52,7 @@ RESULTS = os.path.join(ROOT, "results")
 B = 10000
 SEED = 20261111
 RATIO = 0.2
-SET = "ruler-llama-8b-4k-reuse"
+SETS = ["ruler-llama-8b-4k-reuse", "ruler-llama-8b-4k-reuse-qsecondhidden"]
 
 NICE = {"full": "Full cache (no compression)", "streamingllm": "StreamingLLM",
         "h2o": "H2O", "snapkv": "SnapKV", "pyramidkv": "PyramidKV", "tova": "TOVA",
@@ -51,8 +63,11 @@ ORDER = ["streamingllm", "h2o", "snapkv", "pyramidkv", "tova", "keydiff",
 
 
 def main(argv):
-    path = os.path.join(RESULTS, SET, "results.jsonl")
-    rows = [json.loads(l) for l in io.open(path, encoding="utf-8") if l.strip()]
+    rows = []
+    for name in SETS:
+        path = os.path.join(RESULTS, name, "results.jsonl")
+        rows.extend(json.loads(l) for l in io.open(path, encoding="utf-8")
+                    if l.strip())
     tasks = sorted({r["task"] for r in rows})
     trials = sorted({r["trial"] for r in rows})
     tix = {t: i for i, t in enumerate(tasks)}
@@ -97,19 +112,24 @@ def main(argv):
               "for a first\n")
     out.write("# RULER multi-key tasks (%s), %d trials each, %.0f per cent budget\n"
               % (", ".join(tasks), len(trials), 100 * RATIO))
+    out.write("# sets: %s\n" % ", ".join(SETS))
     out.write("# bootstrap: %d replicates, seed %d, cluster = task, unit = trial\n\n"
               % (B, SEED))
 
     out.write("## Macro accuracy with 95 per cent intervals\n")
-    out.write("%-28s %-22s %-22s %-22s\n"
-              % ("Method", "question hidden", "second question visible",
-                 "second question, reused"))
+    out.write("# The first column answers the question the sample came with. The other\n"
+              "# three answer the second question the same document contains, so only\n"
+              "# those three are comparable with one another row for row.\n\n")
+    out.write("%-28s %-22s %-22s %-22s %-22s\n"
+              % ("Method", "first question, hidden", "second question, hidden",
+                 "second question, visible", "second question, reused"))
     for m in ["full"] + ORDER:
         cols = []
-        for cond in ("qhidden", "qsecondvisible", "qreuse"):
+        for cond in ("qhidden", "qsecondhidden", "qsecondvisible", "qreuse"):
             key = (cond, m)
             cols.append("%5.1f (%4.1f--%5.1f)" % ci(key) if key in cidx else "   (absent)")
-        out.write("%-28s %-22s %-22s %-22s\n" % (NICE.get(m, m), cols[0], cols[1], cols[2]))
+        out.write("%-28s %-22s %-22s %-22s %-22s\n"
+                  % (NICE.get(m, m), cols[0], cols[1], cols[2], cols[3]))
 
     out.write("\n## The cost of reuse: qreuse minus qsecondvisible\n")
     out.write("# Same document, same target needle, same budget. Negative means "
@@ -123,18 +143,50 @@ def main(argv):
                   % (NICE.get(m, m), d, lo, hi, p,
                      "SEPARATES" if sep else "not separated"))
 
-    out.write("\n## What visibility bought, against what reuse gives back\n")
-    out.write("# 'gain' is qsecondvisible minus qhidden and is NOT paired: the two\n"
-              "# arms answer different questions of the same document, so it is a\n"
-              "# difference of levels. The reuse column above is the paired one.\n")
-    for m in ORDER:
-        a, b = ("qsecondvisible", m), ("qhidden", m)
+    out.write("\n## What visibility bought: qsecondvisible minus qsecondhidden\n")
+    out.write("# Paired. Both arms answer the same second question of the same\n"
+              "# document at the same budget; they differ only in whether the\n"
+              "# compressor could see that question.\n")
+    for m in ["full"] + ORDER:
+        a, b = ("qsecondvisible", m), ("qsecondhidden", m)
         if a not in cidx or b not in cidx:
             continue
-        gain = point[cidx[a]] - point[cidx[b]]
-        lost = point[cidx[("qreuse", m)]] - point[cidx[a]]
+        d, lo, hi, p, sep = contrast(a, b)
+        out.write("%-28s %+6.1f [%+6.1f, %+6.1f] p=%.4f %s\n"
+                  % (NICE.get(m, m), d, lo, hi, p,
+                     "SEPARATES" if sep else "not separated"))
+
+    out.write("\n## What survives: qreuse minus qsecondhidden\n")
+    out.write("# Paired. What a policy is worth over the query-agnostic arm once it\n"
+              "# has been asked a question other than the one it compressed for.\n")
+    for m in ["full"] + ORDER:
+        a, b = ("qreuse", m), ("qsecondhidden", m)
+        if a not in cidx or b not in cidx:
+            continue
+        d, lo, hi, p, sep = contrast(a, b)
+        out.write("%-28s %+6.1f [%+6.1f, %+6.1f] p=%.4f %s\n"
+                  % (NICE.get(m, m), d, lo, hi, p,
+                     "SEPARATES" if sep else "not separated"))
+
+    out.write("\n## The three paired quantities side by side\n")
+    for m in ORDER:
+        ks = [("qsecondvisible", m), ("qsecondhidden", m), ("qreuse", m)]
+        if any(k not in cidx for k in ks):
+            continue
+        vis, hid, reu = (point[cidx[k]] for k in ks)
         out.write("%-28s gain %+6.1f   reuse %+6.1f   net over query-agnostic %+6.1f\n"
-                  % (NICE.get(m, m), gain, lost, gain + lost))
+                  % (NICE.get(m, m), vis - hid, reu - vis, reu - hid))
+
+    out.write("\n## How much the unpaired reference moved things\n")
+    out.write("# 'old gain' subtracts qhidden, which answers a different question and is\n"
+              "# what earlier drafts reported. 'paired gain' subtracts qsecondhidden.\n")
+    for m in ORDER:
+        ks = [("qsecondvisible", m), ("qhidden", m), ("qsecondhidden", m)]
+        if any(k not in cidx for k in ks):
+            continue
+        vis, h1, h2 = (point[cidx[k]] for k in ks)
+        out.write("%-28s old gain %+6.1f   paired gain %+6.1f   moved %+6.1f\n"
+                  % (NICE.get(m, m), vis - h1, vis - h2, (vis - h2) - (vis - h1)))
     return 0
 
 

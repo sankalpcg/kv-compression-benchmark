@@ -1,19 +1,53 @@
+# ======================================================================
+# PROVENANCE: the ragged-cache attention mask
+# ======================================================================
+# Only PyramidKV and BUZZ leave a ragged cache. Every other policy below
+# keeps a uniform cache, never reaches the mask resize, and is unaffected.
+#
+# eager rows (every stage outside kvpress, including these): cached
+# positions were masked correctly, but the rebuild erased the causal
+# block over the forwarded question suffix. Re-measured since:
+#   The size DEPENDS ON THE CONFIGURATION and must not be assumed small.
+#   The rebuild erased the causal block over the forwarded question, so
+#   the cost scales with how long that question is. Measured by
+#   re-running the identical cell on the corrected patch, with full and
+#   SnapKV as anchors because they keep a uniform cache and never reach
+#   the resize: on RULER at 4,096 tokens the anchors came back identical
+#   on 260 of 260 generations each and PyramidKV moved 52.7 to 52.3, a
+#   paired -0.33 with a 95 per cent interval of [-2.60, +1.60]. On
+#   LooGLE shortdep_qa at 16,384 tokens, where the questions are far
+#   longer, the anchors were again identical on 100 of 100 each but
+#   PyramidKV moved 33.7 to 24.8 and BUZZ 6.5 to 2.5. Eight points, not
+#   a third of one. Treat every un-re-measured PyramidKV or BUZZ cell as
+#   carrying an unknown error of up to that order until its own A/B
+#   exists.
+#
+# Sets re-measured on the corrected patch carry ragged_mask in
+# results/index.json and are named *-maskfixed. A PyramidKV or BUZZ cell
+# drawn from any other set predates the fix, and the size of the error
+# there is not known without its own A/B.
+# ======================================================================
 # Reuse cost: answering a second question from a cache compressed for a first
 # RULER multi-key tasks (niah_multikey_1, niah_multikey_2, niah_multikey_3), 10 trials each, 20 per cent budget
+# sets: ruler-llama-8b-4k-reuse, ruler-llama-8b-4k-reuse-qsecondhidden
 # bootstrap: 10000 replicates, seed 20261111, cluster = task, unit = trial
 
 ## Macro accuracy with 95 per cent intervals
-Method                       question hidden        second question visible second question, reused
-Full cache (no compression)  100.0 (100.0--100.0)   100.0 (100.0--100.0)   100.0 (100.0--100.0)  
-StreamingLLM                  30.0 (13.3-- 46.7)     23.3 (10.0-- 36.7)     20.0 ( 6.7-- 33.3)   
-H2O                           13.3 ( 3.3-- 26.7)      6.7 ( 0.0-- 16.7)      3.3 ( 0.0-- 10.0)   
-SnapKV                        30.0 (16.7-- 43.3)     76.7 (66.7-- 86.7)     40.0 (33.3-- 50.0)   
-PyramidKV                     23.3 (10.0-- 36.7)     73.3 (66.7-- 83.3)     40.0 (33.3-- 50.0)   
-TOVA                          40.0 (33.3-- 50.0)     63.3 (56.7-- 66.7)     40.0 (33.3-- 50.0)   
-KeyDiff                       36.7 (33.3-- 43.3)     36.7 (26.7-- 46.7)     26.7 (16.7-- 33.3)   
-Value-aware                   16.7 ( 3.3-- 30.0)      6.7 ( 0.0-- 16.7)      6.7 ( 0.0-- 16.7)   
-BUZZ                           0.0 ( 0.0--  0.0)     13.3 ( 3.3-- 26.7)      6.7 ( 0.0-- 16.7)   
-KIVI (ungrouped)              96.7 (90.0--100.0)     93.3 (83.3--100.0)     96.7 (90.0--100.0)   
+# The first column answers the question the sample came with. The other
+# three answer the second question the same document contains, so only
+# those three are comparable with one another row for row.
+
+Method                       first question, hidden second question, hidden second question, visible second question, reused
+Full cache (no compression)  100.0 (100.0--100.0)   100.0 (100.0--100.0)   100.0 (100.0--100.0)   100.0 (100.0--100.0)  
+StreamingLLM                  30.0 (13.3-- 46.7)     23.3 (10.0-- 36.7)     23.3 (10.0-- 36.7)     20.0 ( 6.7-- 33.3)   
+H2O                           13.3 ( 3.3-- 26.7)      6.7 ( 0.0-- 16.7)      6.7 ( 0.0-- 16.7)      3.3 ( 0.0-- 10.0)   
+SnapKV                        30.0 (16.7-- 43.3)     30.0 (16.7-- 43.3)     76.7 (66.7-- 86.7)     40.0 (33.3-- 50.0)   
+PyramidKV                     23.3 (10.0-- 36.7)     23.3 (10.0-- 36.7)     73.3 (66.7-- 83.3)     40.0 (33.3-- 50.0)   
+TOVA                          40.0 (33.3-- 50.0)     33.3 (23.3-- 43.3)     63.3 (56.7-- 66.7)     40.0 (33.3-- 50.0)   
+KeyDiff                       36.7 (33.3-- 43.3)     33.3 (33.3-- 33.3)     36.7 (26.7-- 46.7)     26.7 (16.7-- 33.3)   
+Value-aware                   16.7 ( 3.3-- 30.0)      6.7 ( 0.0-- 16.7)      6.7 ( 0.0-- 16.7)      6.7 ( 0.0-- 16.7)   
+BUZZ                           3.3 ( 0.0-- 10.0)      3.3 ( 0.0-- 10.0)     13.3 ( 3.3-- 26.7)      3.3 ( 0.0-- 10.0)   
+KIVI (ungrouped)              96.7 (90.0--100.0)     96.7 (90.0--100.0)     93.3 (83.3--100.0)     96.7 (90.0--100.0)   
 
 ## The cost of reuse: qreuse minus qsecondvisible
 # Same document, same target needle, same budget. Negative means reusing a cache
@@ -26,19 +60,58 @@ PyramidKV                     -33.3 [ -43.3,  -20.0] p=0.0001 SEPARATES
 TOVA                          -23.3 [ -33.3,  -13.3] p=0.0001 SEPARATES
 KeyDiff                       -10.0 [ -20.0,   +0.0] p=0.0762 not separated
 Value-aware                    +0.0 [  +0.0,   +0.0] p=1.0000 not separated
-BUZZ                           -6.7 [ -20.0,   +3.3] p=0.4226 not separated
+BUZZ                          -10.0 [ -20.0,   +0.0] p=0.0736 not separated
 KIVI (ungrouped)               +3.3 [  +0.0,  +10.0] p=0.7158 not separated
 
-## What visibility bought, against what reuse gives back
-# 'gain' is qsecondvisible minus qhidden and is NOT paired: the two
-# arms answer different questions of the same document, so it is a
-# difference of levels. The reuse column above is the paired one.
-StreamingLLM                 gain   -6.7   reuse   -3.3   net over query-agnostic  -10.0
-H2O                          gain   -6.7   reuse   -3.3   net over query-agnostic  -10.0
+## What visibility bought: qsecondvisible minus qsecondhidden
+# Paired. Both arms answer the same second question of the same
+# document at the same budget; they differ only in whether the
+# compressor could see that question.
+Full cache (no compression)    +0.0 [  +0.0,   +0.0] p=1.0000 not separated
+StreamingLLM                   +0.0 [  +0.0,   +0.0] p=1.0000 not separated
+H2O                            +0.0 [  +0.0,   +0.0] p=1.0000 not separated
+SnapKV                        +46.7 [ +30.0,  +63.3] p=0.0001 SEPARATES
+PyramidKV                     +50.0 [ +33.3,  +66.7] p=0.0001 SEPARATES
+TOVA                          +30.0 [ +16.7,  +43.3] p=0.0001 SEPARATES
+KeyDiff                        +3.3 [  -6.7,  +13.3] p=0.7672 not separated
+Value-aware                    +0.0 [  +0.0,   +0.0] p=1.0000 not separated
+BUZZ                          +10.0 [  +0.0,  +20.0] p=0.0736 not separated
+KIVI (ungrouped)               -3.3 [ -10.0,   +0.0] p=0.6890 not separated
+
+## What survives: qreuse minus qsecondhidden
+# Paired. What a policy is worth over the query-agnostic arm once it
+# has been asked a question other than the one it compressed for.
+Full cache (no compression)    +0.0 [  +0.0,   +0.0] p=1.0000 not separated
+StreamingLLM                   -3.3 [ -10.0,   +0.0] p=0.6960 not separated
+H2O                            -3.3 [ -10.0,   +0.0] p=0.7002 not separated
+SnapKV                        +10.0 [  -3.3,  +20.0] p=0.1648 not separated
+PyramidKV                     +16.7 [  +3.3,  +26.7] p=0.0164 SEPARATES
+TOVA                           +6.7 [  +0.0,  +16.7] p=0.2156 not separated
+KeyDiff                        -6.7 [ -16.7,   +0.0] p=0.2134 not separated
+Value-aware                    +0.0 [  +0.0,   +0.0] p=1.0000 not separated
+BUZZ                           +0.0 [  +0.0,   +0.0] p=1.0000 not separated
+KIVI (ungrouped)               +0.0 [ -10.0,  +10.0] p=1.0000 not separated
+
+## The three paired quantities side by side
+StreamingLLM                 gain   +0.0   reuse   -3.3   net over query-agnostic   -3.3
+H2O                          gain   +0.0   reuse   -3.3   net over query-agnostic   -3.3
 SnapKV                       gain  +46.7   reuse  -36.7   net over query-agnostic  +10.0
 PyramidKV                    gain  +50.0   reuse  -33.3   net over query-agnostic  +16.7
-TOVA                         gain  +23.3   reuse  -23.3   net over query-agnostic   +0.0
-KeyDiff                      gain   +0.0   reuse  -10.0   net over query-agnostic  -10.0
-Value-aware                  gain  -10.0   reuse   +0.0   net over query-agnostic  -10.0
-BUZZ                         gain  +13.3   reuse   -6.7   net over query-agnostic   +6.7
+TOVA                         gain  +30.0   reuse  -23.3   net over query-agnostic   +6.7
+KeyDiff                      gain   +3.3   reuse  -10.0   net over query-agnostic   -6.7
+Value-aware                  gain   +0.0   reuse   +0.0   net over query-agnostic   +0.0
+BUZZ                         gain  +10.0   reuse  -10.0   net over query-agnostic   +0.0
 KIVI (ungrouped)             gain   -3.3   reuse   +3.3   net over query-agnostic   +0.0
+
+## How much the unpaired reference moved things
+# 'old gain' subtracts qhidden, which answers a different question and is
+# what earlier drafts reported. 'paired gain' subtracts qsecondhidden.
+StreamingLLM                 old gain   -6.7   paired gain   +0.0   moved   +6.7
+H2O                          old gain   -6.7   paired gain   +0.0   moved   +6.7
+SnapKV                       old gain  +46.7   paired gain  +46.7   moved   +0.0
+PyramidKV                    old gain  +50.0   paired gain  +50.0   moved   +0.0
+TOVA                         old gain  +23.3   paired gain  +30.0   moved   +6.7
+KeyDiff                      old gain   +0.0   paired gain   +3.3   moved   +3.3
+Value-aware                  old gain  -10.0   paired gain   +0.0   moved  +10.0
+BUZZ                         old gain  +10.0   paired gain  +10.0   moved   +0.0
+KIVI (ungrouped)             old gain   -3.3   paired gain   -3.3   moved   +0.0

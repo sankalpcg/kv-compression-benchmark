@@ -41,21 +41,28 @@ SUPP = os.path.join(DOCS, "supplementary.tex")
 REPORTS = os.environ.get(
     "KVBENCH_REPORTS", r"C:\Drive\Projects\kv-compression-benchmark\reports")
 
-# table label -> (document, report stem)
+# table label -> (document, report stem, report columns carried)
+#
+# The fourth element names which of the report's interval columns the table
+# shows, in the table's own column order; None means it shows them all in the
+# report's order. tab:reusecost needs it: the report carries four arms and the
+# table shows the three that answer the same second question, dropping the arm
+# that answers the question each sample came with.
 TABLES = [
-    ("tab:rulerci-llama318b-4k", MAIN, "4k"),
-    ("tab:rulerci-llama318b-32k", MAIN, "32k"),
-    ("tab:reusecost", MAIN, "reuse"),
-    ("tab:rulerci-llama318b-8k", SUPP, "8kbudget"),
-    ("tab:rulerci-llama318b-16k", SUPP, "16kbudget"),
-    ("tab:rulerci-qwen253b-4k", SUPP, "qwen4k"),
-    ("tab:rulerci-qwen253b-8k", SUPP, "qwen8k"),
-    ("tab:rulerci-qwen253b-16k", SUPP, "qwen16k"),
-    ("tab:rulerci-llama323b-4k", SUPP, "llama3b4k"),
-    ("tab:loogleci-llama318b-16k", SUPP, "loogle16kn105"),
+    ("tab:rulerci-llama318b-4k", MAIN, "4k", None),
+    ("tab:rulerci-llama318b-32k", MAIN, "32k", None),
+    ("tab:reusecost", MAIN, "reuse", [1, 2, 3]),
+    ("tab:rulerci-llama318b-8k", SUPP, "8kbudget", None),
+    ("tab:rulerci-llama318b-16k", SUPP, "16kbudget", None),
+    ("tab:rulerci-qwen253b-4k", SUPP, "qwen4k", None),
+    ("tab:rulerci-qwen253b-8k", SUPP, "qwen8k", None),
+    ("tab:rulerci-qwen253b-16k", SUPP, "qwen16k", None),
+    ("tab:rulerci-llama323b-4k", SUPP, "llama3b4k", None),
+    ("tab:loogleci-llama318b-16k", SUPP, "loogle16kn105", None),
 ]
 
 CELL = re.compile(r"([\d.]+)\s*\(\s*([\d.]+)\s*--\s*([\d.]+)\s*\)")
+NEWSECTION = "\n##"
 
 
 def norm(label):
@@ -126,6 +133,123 @@ def delta_rows(text):
         if label:
             out[label] = [(float(v), bool(d)) for v, d in cells]
     return out
+
+
+CONTRAST = re.compile(
+    r"^(?P<label>\S.*?)\s{2,}(?P<val>[+-][\d.]+)\s*\[")
+
+
+def contrast_block(text, head):
+    """row label -> (value, separated) for one '## ...' block of a report."""
+    i = text.index(head)
+    j = text.find(NEWSECTION, i + len(head))
+    out = {}
+    for line in text[i:j if j > 0 else len(text)].split("\n"):
+        m = CONTRAST.match(line)
+        if m:
+            out[norm(m.group("label"))] = (float(m.group("val")),
+                                           "SEPARATES" in line)
+    return out
+
+
+def report_text(stem):
+    return io.open(os.path.join(REPORTS, "ci_report_%s.txt" % stem),
+                   encoding="utf-8").read()
+
+
+def compare_deltas(label, paper, want, what):
+    """Compare one signed-difference column against a report block."""
+    bad = n = 0
+    for row, cells in paper.items():
+        if row not in want:
+            continue
+        n += 1
+        got = cells
+        ref = want[row]
+        if abs(got[0] - ref[0]) > 0.05 or got[1] != ref[1]:
+            bad += 1
+            print("  %s / %s / %s: table %s, report %s"
+                  % (label, row, what, got, ref))
+    return bad, n
+
+
+def check_reuse_deltas():
+    """tab:reusecost carries a Gain and a Reuse cost column. Check both."""
+    txt = report_text("reuse")
+    gain = contrast_block(txt, "## What visibility bought")
+    cost = contrast_block(txt, "## The cost of reuse")
+    paper = delta_rows(table_block(MAIN, "tab:reusecost"))
+    bad = n = 0
+    for col, want, what in ((0, gain, "gain"), (1, cost, "reuse cost")):
+        sub_paper = dict((r, c[col]) for r, c in paper.items() if len(c) > col)
+        b, k = compare_deltas("tab:reusecost", sub_paper, want, what)
+        bad += b
+        n += k
+    print("  %-30s %3d cells  %s" % ("tab:reusecost deltas", n,
+                                     "ok" if not bad else "MISMATCH"))
+    return bad, n
+
+
+POOL = re.compile(r"^(?P<cell>\S.*?)\s{2,}(?P<vis>\S.*?\d+\.\d)"
+                  r"\s{2,}(?P<hid>\S.*?\d+\.\d)\s{2,}"
+                  r"(?P<val>[+-][\d.]+)\s*\[")
+
+
+def pool_block(text, head):
+    """cell -> (best visible, best hidden, difference, separated)."""
+    i = text.index(head)
+    j = text.find(NEWSECTION, i + len(head))
+    out = {}
+    for line in text[i:j if j > 0 else len(text)].split("\n"):
+        m = POOL.match(line)
+        if m:
+            out[norm(m.group("cell"))] = (
+                norm(m.group("vis")), norm(m.group("hid")),
+                float(m.group("val")), "SEPARATES" in line)
+    return out
+
+
+def check_bestofpool():
+    """tab:bestofpool: both deltas and both leader columns.
+
+    The leader columns matter as much as the numbers. When the PyramidKV rows
+    were re-measured the LooGLE leader changed identity, not just its score,
+    and a check on the deltas alone would have passed the wrong name.
+    """
+    label = "tab:bestofpool"
+    txt = report_text("bestofpool")
+    nine = pool_block(txt, "## Pool: all nine policies")
+    evic = pool_block(txt, "## Pool: eviction policies only")
+    block = table_block(MAIN, label)
+    deltas = delta_rows(block)
+    bad = n = 0
+    for line in block.split("\n"):
+        line = line.strip()
+        if "&" not in line or "\\\\" not in line:
+            continue
+        parts = [p.strip() for p in line.split("&")]
+        cell = norm(parts[0])
+        if cell not in evic or cell not in nine or len(parts) < 5:
+            continue
+        d = deltas.get(cell, [])
+        if len(d) >= 2:
+            for got, ref, what in ((d[0], (nine[cell][2], nine[cell][3]), "all nine"),
+                                   (d[1], (evic[cell][2], evic[cell][3]), "eviction")):
+                n += 1
+                if abs(got[0] - ref[0]) > 0.05 or got[1] != ref[1]:
+                    bad += 1
+                    print("  %s / %s / %s: table %s, report %s"
+                          % (label, cell, what, got, ref))
+        for got, ref, what in ((norm(parts[3]), evic[cell][1], "leads when hidden"),
+                               (norm(parts[4].split("\\\\")[0]), evic[cell][0],
+                                "leads when visible")):
+            n += 1
+            if got != ref:
+                bad += 1
+                print("  %s / %s / %s: table %r, report %r"
+                      % (label, cell, what, got, ref))
+    print("  %-30s %3d cells  %s" % (label, n, "ok" if not bad else "MISMATCH"))
+    return bad, n
 
 
 def check_gap_matrix(show):
@@ -436,7 +560,7 @@ def main(argv):
     args = ap.parse_args(argv)
 
     bad = total = 0
-    for label, doc, stem in TABLES:
+    for label, doc, stem, cols in TABLES:
         rpath = os.path.join(REPORTS, "ci_report_%s.txt" % stem)
         if not os.path.exists(rpath):
             print("  %-30s REPORT MISSING (%s)" % (label, rpath))
@@ -450,6 +574,8 @@ def main(argv):
             if row not in want:
                 continue
             ref = want[row]
+            if cols is not None:
+                ref = [ref[k] for k in cols if k < len(ref)]
             for j, c in enumerate(cells):
                 n_cell += 1
                 total += 1
@@ -474,6 +600,10 @@ def main(argv):
     rbad, rn = check_ruler_tables()
     bad += rbad
     total += rn
+    for fn in (check_reuse_deltas, check_bestofpool):
+        fbad, fn_n = fn()
+        bad += fbad
+        total += fn_n
     print("\n%d measurement cells checked, %d disagreement(s)" % (total, bad))
     if bad and not args.show:
         return 1

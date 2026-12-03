@@ -274,7 +274,14 @@ check_attention_config(METHODS, ATTN_IMPL, KVPRESS)
 SCORE_CHECK = (not KVPRESS) and bool(score_policies(METHODS))
 
 RULER_CONDITIONS = os.environ.get("RULER_CONDITIONS", "qhidden").split(",")
-_RULER_COND_OK = ("qhidden", "qvisible", "qdecoy", "qreuse", "qsecondvisible")
+_RULER_COND_OK = ("qhidden", "qvisible", "qdecoy", "qreuse",
+                  "qsecondvisible", "qsecondhidden")
+
+# Conditions whose question is the SECOND one. Every site that attaches a
+# second question, drops samples that have none, or picks which answer to
+# score against reads this, so a new arm cannot be wired into some of them
+# and not the rest.
+_SECOND_Q_CONDS = ("qreuse", "qsecondvisible", "qsecondhidden")
 for _c in RULER_CONDITIONS:
     if _c not in _RULER_COND_OK:
         raise SystemExit("RULER_CONDITIONS: %r is not one of %s"
@@ -1074,7 +1081,7 @@ def ruler_prompt(tokenizer, sample, condition):
         _note_fallback("ruler_prompt", type(exc).__name__)
         pre, mid, post = "", "\n\n", "\n"
     tail = post
-    if condition in ("qreuse", "qsecondvisible"):
+    if condition in _SECOND_Q_CONDS:
         q2 = sample.get("second_question")
         if not q2:
             raise RuntimeError(
@@ -1082,6 +1089,13 @@ def ruler_prompt(tokenizer, sample, condition):
                 "did not run, or task %r leaves no needle unasked"
                 % (condition, sample["task"]))
         post2 = tail + sample["second_prefix"]
+        if condition == "qsecondhidden":
+            # Nothing but the document is compressed, and the question
+            # that will be asked is forwarded onto the result. This is
+            # qhidden with Q2 in place of Q1, and it is the reference arm
+            # qreuse needs: same document, same target needle, same
+            # budget, question unknown at compression time.
+            return (pre + sample["context"], mid + q2 + post2)
         if condition == "qsecondvisible":
             # The question that will actually be asked is inside the compressed
             # region. This is the matched comparator for qreuse: same document,
@@ -2394,7 +2408,7 @@ def main_ruler():
         n_dec = sum(1 for s in samples if s.get("decoy"))
         print("  decoys attached to %d of %d samples" % (n_dec, len(samples)),
               flush=True)
-    if any(c in RULER_CONDITIONS for c in ("qreuse", "qsecondvisible")):
+    if any(c in RULER_CONDITIONS for c in _SECOND_Q_CONDS):
         n_two = attach_second_question(samples)
         print("  second questions built for %d of %d samples (only %s qualify)"
               % (n_two, len(samples), ", ".join(_MULTIKEY)), flush=True)
@@ -2427,7 +2441,7 @@ def main_ruler():
     # is dropped from the reuse arms rather than scored against an answer its
     # document does not contain.
     groups = [(c, smp) for c in RULER_CONDITIONS for smp in samples
-              if c not in ("qreuse", "qsecondvisible")
+              if c not in _SECOND_Q_CONDS
               or smp.get("second_question")]
     if NSHARDS > 1:
         allg = len(groups)
@@ -2466,7 +2480,7 @@ def main_ruler():
         # The reuse arms are scored against the SECOND question's answer,
         # because that is the question the model was asked.
         answers = (smp["second_answers"]
-                   if cond in ("qreuse", "qsecondvisible") else smp["answers"])
+                   if cond in _SECOND_Q_CONDS else smp["answers"])
         score = scorer(smp["task"], text, answers)
         rec = dict(taskset=label, task=smp["task"], method=method,
                    ratio=ratio, depth=-1.0, trial=smp["index"],

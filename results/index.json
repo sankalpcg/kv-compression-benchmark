@@ -1076,6 +1076,28 @@
   "samples": 30,
   "taskset": "ruler"
  },
+ "ruler-llama-8b-4k-reuse-qsecondhidden": {
+  "conditions": [
+   "qsecondhidden"
+  ],
+  "methods": 10,
+  "model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+  "nominal_tokens": 4096,
+  "note": "The query-agnostic reference for the SECOND question, and the fourth arm of the reuse experiment in results/ruler-llama-8b-4k-reuse. That set's qhidden arm compresses with no question and then answers the question the RULER sample came with, which is not the question qsecondvisible and qreuse answer, so a gain read against it is a difference of levels across two different needles rather than a paired contrast. qsecondhidden compresses with no question and answers the SECOND question, on the same documents at the same budget, matching qsecondvisible row for row on task, trial, second_key, second_depth and target answer. The gain qsecondvisible minus qsecondhidden is therefore paired on the trial index, as the reuse cost already was. Section 7.6.9 reports it; analysis/reuse_ci.py computes it.",
+  "ragged_mask": "CORRECTED -- every row carries legacy_mask = 0",
+  "ratios": [
+   0.2,
+   1.0
+  ],
+  "rows": 300,
+  "samples": 10,
+  "tasks": [
+   "niah_multikey_1",
+   "niah_multikey_2",
+   "niah_multikey_3"
+  ],
+  "taskset": "ruler"
+ },
  "ruler-llama-8b-8k-maskfixed": {
   "conditions": [
    "qhidden",

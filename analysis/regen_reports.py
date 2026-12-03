@@ -1,12 +1,18 @@
 """Regenerate reports/ci_report_*.txt from the committed results.
 
-    python analysis/regen_reports.py           # all cells
-    python analysis/regen_reports.py 8k qwen8k # named cells only
+    python analysis/regen_reports.py           # every report
+    python analysis/regen_reports.py 8k qwen8k # named ones only
 
 Each cell is one model at one context length, with both visibility conditions
 passed to bootstrap_ci.py in a single invocation so the paired bootstrap can
 share one draw of trial indices across them. make_gap_matrix.py reads what this
 writes, which is what keeps the matrix from drifting away from the intervals.
+
+STANDALONE names the reports written by a script of their own rather than by
+bootstrap_ci.py. They are driven from here so that one command rewrites every
+report in reports/ from the committed results. Leaving them out is what let
+ci_report_reuse.txt go stale against its own result set while the article's
+reuse table was transcribed from it.
 """
 import os
 import subprocess
@@ -51,15 +57,44 @@ CELLS = {
 }
 
 
+# stem -> the script whose stdout is reports/ci_report_<stem>.txt
+STANDALONE = {
+    "bestofpool": "best_of_pool.py",
+    "cost": "cost_constants.py",
+    "failuremodes": "failure_modes.py",
+    "kvpress": "kvpress_validation.py",
+    "promptlevel": "prompt_level_ci.py",
+    "reuse": "reuse_ci.py",
+}
+
+
+def run_standalone(stem):
+    """Write reports/ci_report_<stem>.txt from its script's stdout."""
+    proc = subprocess.run([sys.executable, os.path.join(HERE, STANDALONE[stem])],
+                          capture_output=True, text=True)
+    if proc.returncode:
+        print("%-16s FAILED\n%s" % (stem, proc.stderr[-400:]))
+        return False
+    out = os.path.join(REPORTS, "ci_report_%s.txt" % stem)
+    with open(out, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(proc.stdout)
+    print("%-16s %s" % (stem, os.path.relpath(out, ROOT)))
+    return True
+
+
 def main(argv):
-    wanted = argv or sorted(CELLS)
-    unknown = [w for w in wanted if w not in CELLS]
+    wanted = argv or sorted(set(CELLS) | set(STANDALONE))
+    unknown = [w for w in wanted if w not in CELLS and w not in STANDALONE]
     if unknown:
         sys.stderr.write("unknown cell(s): %s\n" % ", ".join(unknown))
         return 2
     os.makedirs(REPORTS, exist_ok=True)
     failed = []
     for stem in wanted:
+        if stem in STANDALONE:
+            if not run_standalone(stem):
+                failed.append(stem)
+            continue
         paths = [os.path.join(ROOT, "results", d, "results.jsonl") for d in CELLS[stem]]
         missing = [p for p in paths if not os.path.exists(p)]
         if missing:

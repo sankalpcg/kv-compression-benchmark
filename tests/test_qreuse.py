@@ -1,4 +1,4 @@
-"""Local check of the qreuse and qsecondvisible conditions.
+"""Local check of the qreuse, qsecondvisible and qsecondhidden conditions.
 
 No GPU, no model, no download: the needle parsing, the second-question
 substitution and the prompt splits are all string work, and they are the parts
@@ -9,7 +9,7 @@ import os
 import re
 import sys
 
-os.environ["RULER_CONDITIONS"] = "qhidden,qreuse,qsecondvisible"
+os.environ["RULER_CONDITIONS"] = "qhidden,qreuse,qsecondvisible,qsecondhidden"
 os.environ["DEVICE"] = "cpu"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import kv_bench as kb
@@ -118,6 +118,28 @@ ok("qsecondvisible compresses with the second question",
    s0["second_question"] in pre_v)
 ok("qsecondvisible does not use the first question", s0["question"] not in pre_v)
 ok("qsecondvisible uses the second answer prefix", s0["second_prefix"] in suf_v)
+
+# qsecondhidden is the reference arm: the document alone is compressed and the
+# question that will be asked is forwarded, so it differs from qsecondvisible
+# only in where that question sits and from qreuse only in which question the
+# compressor saw. Without it the hidden column of Table 18 answers a different
+# question from the other two.
+pre_h, suf_h = kb.ruler_prompt(tok, s0, "qsecondhidden")
+ok("qsecondhidden compresses the document alone",
+   s0["question"] not in pre_h and s0["second_question"] not in pre_h)
+ok("qsecondhidden asks the second question after compression",
+   s0["second_question"] in suf_h)
+ok("qsecondhidden uses the second answer prefix", s0["second_prefix"] in suf_h)
+ok("qsecondhidden shares the context with the other two arms",
+   s0["context"] in pre_h)
+
+# A sample with no second question must raise here too, not fall through to
+# the first question's answer.
+try:
+    kb.ruler_prompt(tok, s2, "qsecondhidden")
+    fail.append("qsecondhidden on a sample with no second question should raise")
+except RuntimeError:
+    pass
 
 # Both arms target the same needle, which is what makes the pair comparable.
 ok("both arms target the same answer",

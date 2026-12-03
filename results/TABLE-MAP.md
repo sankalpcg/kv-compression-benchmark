@@ -121,7 +121,7 @@ the article's Code availability statement counts.
 | 15 `tab:rulermem` | derived from Equation 1 and the retained fractions; no result file | n/a |
 | 16 `tab:decoy` | `ruler-llama-3b-4k-qhidden`, `-qvisible`, `-qdecoy` | `python analysis/regen_reports.py decoy3b4k`, then read the two decoy blocks of `reports/ci_report_decoy3b4k.txt` |
 | 17 `tab:bestofpool` | the nine gap-matrix cells, both conditions at the 20 per cent budget | `python analysis/best_of_pool.py` |
-| 18 `tab:reusecost` | `ruler-llama-8b-4k-reuse` | `python analysis/reuse_ci.py` |
+| 18 `tab:reusecost` | `ruler-llama-8b-4k-reuse` + `ruler-llama-8b-4k-reuse-qsecondhidden` | `python analysis/reuse_ci.py` |
 | 19 `tab:failuremodes` | `ruler-llama-3b-4k-qhidden-b20-n50`; the 8B figures in the prose come from `ruler-llama-8b-8k-qhidden-b20`, `-16k-qhidden-b20`, `-32k-qhidden` and `ruler-llama-8b-8k-qvisible` | `python analysis/failure_modes.py` |
 | 20 `tab:kvpress` | ours: `ruler-llama-8b-4k-qhidden-part1`, `-part2`, `-4k-qvisible`, `-4k-qvisible-baseline-only`; kvpress: `ruler-llama-8b-4k-kvpress`, `-kvpress-more`, `-kvpress-recheck`; the unpooled diagnostic quoted in the prose is `-kvpress-nopool` | `python analysis/kvpress_validation.py` |
 
@@ -220,6 +220,28 @@ evicted or quantised; fed to `bootstrap_ci.py` those rows would average into the
 uncompressed baseline instead. It verifies the pairing against the gold answers
 before computing anything.
 
+## Regenerating every report
+
+    python analysis/regen_reports.py
+
+rewrites every file in `reports/` from the committed rows: the paired
+visibility cells through `bootstrap_ci.py`, and the six reports that have a
+script of their own through `STANDALONE` in that file.
+
+Those six used to be driven by nothing and were run by hand through a shell
+redirect, so nothing rewrote them when the rows they read changed.
+`ci_report_reuse.txt`, `ci_report_bestofpool.txt` and
+`ci_report_promptlevel.txt` had all drifted from their own result sets after
+the PyramidKV and BUZZ rows were re-measured on the corrected ragged mask, and
+figures transcribed from them had reached the article: Table 18's BUZZ row,
+Table 17's LooGLE row, where the re-measurement changes which policy leads the
+visible arm, and two margins in the prompt-level subsubsection.
+
+`KAIS_TEX_DIR=<manuscript dir> python paper-checks/check_intervals.py` compares
+every table cell against these reports and now covers the signed-difference
+columns and the best-of-pool leader names as well, which is what would have
+caught all three.
+
 `ruler-llama-8b-4k-qhidden-promptlonglingua` is the query-aware arm and is
 **unusable**. Three attempts all failed on all 130 samples: scorer on one card
 (`OutOfMemoryError`), scorer sharded over two T4s (no OOM; `ValueError` on 120
@@ -290,16 +312,29 @@ compressed for a first.
 
 RULER's `niah_multikey_*` haystacks hide several key-value needles and ask
 about one, so a second question over the same document exists and is
-answerable from it. Three arms at the 20 per cent budget:
+answerable from it. Four arms at the 20 per cent budget:
 
 | Condition | Compressed knowing | Asked | Scored against |
 | --- | --- | --- | --- |
 | `qhidden` | nothing | the sample's own question | its own answer |
+| `qsecondhidden` | nothing | the second question | the second answer |
 | `qsecondvisible` | the second question | the second question | the second answer |
 | `qreuse` | the FIRST question | the second question | the second answer |
 
-`qreuse` and `qsecondvisible` target the same needle at the same budget, so
-their difference is the cost of reuse with document, task and depth held
-fixed, and the bootstrap pairs them on the trial index. `qhidden` answers a
-different question and is a reference level, not a paired comparator; the
-report says so where it prints the gain.
+The middle three all answer the same second question of the same document at
+the same budget and match row for row on task, trial, `second_key`,
+`second_depth` and target answer, so every difference among them is paired on
+the trial index and holds the question fixed. Both quantities Section 7.6.9
+claims are therefore paired: `qsecondvisible - qsecondhidden` is what
+visibility buys and `qreuse - qsecondvisible` is what reuse costs.
+
+`qhidden` answers the question the sample came with, which is a different
+needle. It is the condition the rest of Section 7.6 uses and is reported as a
+level, but nothing is subtracted from it.
+
+`qsecondhidden` lives in its own set, `ruler-llama-8b-4k-reuse-qsecondhidden`,
+rather than being merged into the reuse directory. Merging result sets in
+place is what makes a set's provenance unrecoverable later: the base reuse set
+and its `-maskfixed` sibling are now byte-identical on all 360 shared rows,
+which says the merge happened but leaves the set's own ragged-mask caveat
+reading as though it had not.

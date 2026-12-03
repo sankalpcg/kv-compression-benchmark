@@ -125,7 +125,7 @@ def main(argv):
         ("Table 1, studies", main_src, r"evaluating rather than proposing one & (\d+)", derived["evaluating rather than proposing"]),
         ("Table 1, serving", main_src, r"serving or agent-context systems & (\d+)", derived["serving systems that do not compress"]),
         ("Table 1, background", main_src, r"background and context & (\d+)", derived["background and context"]),
-        ("abstract, methods", main_src, r"organising (\d+) methods along", derived["proposing a compression method"]),
+        ("abstract, methods", main_src, r"organising (\d+)[\w\s-]{0,60}?methods along", derived["proposing a compression method"]),
         ("contributions, methods", main_src, r"A comparison of (\d+) compression methods", derived["proposing a compression method"]),
         ("2.1, corpus total", main_src, r"corpus contains (\d+) references", derived["total references"]),
         ("2.1, decomposition", main_src, r"(\d+) propose a context-compression method", derived["proposing a compression method"]),

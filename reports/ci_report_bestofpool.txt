@@ -1,3 +1,32 @@
+# ======================================================================
+# PROVENANCE: the ragged-cache attention mask
+# ======================================================================
+# Only PyramidKV and BUZZ leave a ragged cache. Every other policy below
+# keeps a uniform cache, never reaches the mask resize, and is unaffected.
+#
+# eager rows (every stage outside kvpress, including these): cached
+# positions were masked correctly, but the rebuild erased the causal
+# block over the forwarded question suffix. Re-measured since:
+#   The size DEPENDS ON THE CONFIGURATION and must not be assumed small.
+#   The rebuild erased the causal block over the forwarded question, so
+#   the cost scales with how long that question is. Measured by
+#   re-running the identical cell on the corrected patch, with full and
+#   SnapKV as anchors because they keep a uniform cache and never reach
+#   the resize: on RULER at 4,096 tokens the anchors came back identical
+#   on 260 of 260 generations each and PyramidKV moved 52.7 to 52.3, a
+#   paired -0.33 with a 95 per cent interval of [-2.60, +1.60]. On
+#   LooGLE shortdep_qa at 16,384 tokens, where the questions are far
+#   longer, the anchors were again identical on 100 of 100 each but
+#   PyramidKV moved 33.7 to 24.8 and BUZZ 6.5 to 2.5. Eight points, not
+#   a third of one. Treat every un-re-measured PyramidKV or BUZZ cell as
+#   carrying an unknown error of up to that order until its own A/B
+#   exists.
+#
+# Sets re-measured on the corrected patch carry ragged_mask in
+# results/index.json and are named *-maskfixed. A PyramidKV or BUZZ cell
+# drawn from any other set predates the fix, and the size of the error
+# there is not known without its own A/B.
+# ======================================================================
 # Best with the question visible against best with it hidden
 # budget 20 per cent, winner re-selected inside every replicate
 # bootstrap: 10000 replicates, seed 20261111, cluster = task, unit = trial
@@ -8,23 +37,23 @@
 Cell               best visible                 best hidden                  difference [95% CI]
 Llama-3.1-8B 4K    KIVI (ungrouped) 95.4        KIVI (ungrouped) 93.8         +1.5 [ +0.0,  +3.8] p=0.2512 not separated
 Llama-3.1-8B 8K    KIVI (ungrouped) 91.8        KIVI (ungrouped) 91.8         +0.0 [ -2.3,  +2.3] p=1.0000 not separated
-Llama-3.1-8B 16K   KIVI (ungrouped) 89.0        KIVI (ungrouped) 89.5         -0.5 [ -3.4,  +2.6] p=0.7616 not separated
+Llama-3.1-8B 16K   KIVI (ungrouped) 89.0        KIVI (ungrouped) 89.5         -0.5 [ -3.5,  +2.6] p=0.7622 not separated
 Llama-3.1-8B 32K   SnapKV 85.7                  KIVI (ungrouped) 81.5         +4.2 [ +0.4,  +8.3] p=0.0296 SEPARATES
 Qwen2.5-3B 4K      KIVI (ungrouped) 80.7        KIVI (ungrouped) 81.7         -1.0 [ -3.9,  +1.7] p=0.4786 not separated
 Qwen2.5-3B 8K      KIVI (ungrouped) 75.2        KIVI (ungrouped) 71.2         +4.0 [ -0.7,  +8.9] p=0.1036 not separated
-Qwen2.5-3B 16K     KIVI (ungrouped) 66.7        KIVI (ungrouped) 64.7         +2.1 [ -1.0,  +6.8] p=0.1566 not separated
+Qwen2.5-3B 16K     KIVI (ungrouped) 66.7        KIVI (ungrouped) 64.7         +2.1 [ -1.0,  +6.8] p=0.1564 not separated
 Llama-3.2-3B 4K    KIVI (ungrouped) 90.0        KIVI (ungrouped) 90.9         -1.0 [ -3.6,  +1.4] p=0.4370 not separated
-LooGLE 16K         PyramidKV 52.9               KIVI (ungrouped) 47.4         +5.6 [ +1.6, +10.7] p=0.0022 SEPARATES
+LooGLE 16K         TOVA 50.8                    KIVI (ungrouped) 47.4         +3.4 [ +0.6,  +8.9] p=0.0180 SEPARATES
 
 ## Pool: eviction policies only
 Cell               best visible                 best hidden                  difference [95% CI]
 Llama-3.1-8B 4K    TOVA 78.8                    KeyDiff 69.9                  +9.0 [ +4.8, +13.3] p=0.0001 SEPARATES
 Llama-3.1-8B 8K    TOVA 77.3                    KeyDiff 66.7                 +10.7 [ +5.9, +14.0] p=0.0001 SEPARATES
-Llama-3.1-8B 16K   PyramidKV 82.9               TOVA 67.0                    +15.9 [+11.2, +20.7] p=0.0001 SEPARATES
+Llama-3.1-8B 16K   PyramidKV 82.7               TOVA 67.0                    +15.7 [+10.7, +20.9] p=0.0001 SEPARATES
 Llama-3.1-8B 32K   SnapKV 85.7                  TOVA 69.5                    +16.2 [+10.9, +21.1] p=0.0001 SEPARATES
 Qwen2.5-3B 4K      SnapKV 64.2                  KeyDiff 58.4                  +5.8 [ +1.6, +12.0] p=0.0060 SEPARATES
 Qwen2.5-3B 8K      SnapKV 64.6                  KeyDiff 54.8                  +9.7 [ +5.1, +15.5] p=0.0001 SEPARATES
 Qwen2.5-3B 16K     SnapKV 66.1                  TOVA 50.5                    +15.6 [ +9.7, +19.8] p=0.0001 SEPARATES
 Llama-3.2-3B 4K    SnapKV 74.3                  KeyDiff 64.7                  +9.6 [ +4.4, +14.9] p=0.0002 SEPARATES
-LooGLE 16K         PyramidKV 52.9               H2O 40.8                     +12.2 [ +6.5, +18.2] p=0.0001 SEPARATES
+LooGLE 16K         TOVA 50.8                    H2O 40.8                     +10.1 [ +4.2, +17.0] p=0.0008 SEPARATES
 
